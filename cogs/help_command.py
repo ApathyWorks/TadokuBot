@@ -44,7 +44,7 @@ GENERAL_COMMANDS = [
 MEDIA_TAGS = [
     ("nsfw", "Replaces the cover with the bundled image and disables link previews"),
     ("vn", "Visual-novel cover (VNDB)"),
-    ("game", "Game cover (VNDB, then Steam)"),
+    ("game", "Game cover (IGDB, then Steam, then VNDB)"),
     ("anime", "Anime cover (AniList, then MyAnimeList)"),
     ("manga", "Manga cover (AniList, then MyAnimeList)"),
     ("ln", "Light-novel cover (AniList, then Google Books)"),

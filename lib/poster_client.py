@@ -6,8 +6,8 @@ carrying volume/episode noise like ``"呪術廻戦 Vol. 1"`` or ``"転スラ７�
 This module maps a log to a poster image, by tag:
 
   * vn          -> VNDB (``api.vndb.org/kana``), no key needed
-  * game        -> VNDB, then Steam's storefront as a fallback (both keyless);
-                   Steam covers general games (Persona, Ys, …) that aren't VNs
+  * game        -> IGDB (needs IGDB_CLIENT_ID and IGDB_CLIENT_SECRET), then
+                   Steam, then VNDB (both keyless)
   * anime       -> AniList GraphQL (keyless), then MyAnimeList (needs ``MAL_CLIENT_ID``)
   * manga       -> AniList GraphQL (keyless), then MyAnimeList (needs ``MAL_CLIENT_ID``)
   * ln          -> AniList GraphQL (light novels, keyless), then Google Books
@@ -44,6 +44,8 @@ from urllib.parse import quote
 
 import aiohttp
 
+from lib.igdb_client import image_url as _igdb_image_url
+
 _log = logging.getLogger(__name__)
 
 # Cap every request so a slow upstream can't stall the log-feed poll. Posters are
@@ -76,7 +78,7 @@ def _category(tags: Optional[list]) -> Optional[str]:
     if not tags:
         return None
     have = {str(t).strip().casefold() for t in tags}
-    # ``vn`` is VNDB-only; ``game`` tries VNDB then Steam. Check ``vn`` first so a
+    # ``vn`` is VNDB-only; ``game`` tries IGDB, Steam, then VNDB. Check ``vn`` first so a
     # log tagged both keeps the (better) VNDB art without a needless Steam hop.
     if "vn" in have:
         return "vn"
@@ -186,10 +188,14 @@ async def _image_url(
     if category == "vn":
         return await _vndb_image_url(session, title)
     if category == "game":
-        # VNs have the nicest art on VNDB; fall back to Steam for everything else.
-        # An NSFW VNDB hit is still a hit (the ``_NSFW`` sentinel is truthy): it
-        # names this exact work, so we don't trade the stand-in for a Steam guess.
-        return await _vndb_image_url(session, title) or await _steam_image_url(session, title)
+        for provider in (_igdb_image_url, _steam_image_url, _vndb_image_url):
+            try:
+                url = await provider(session, title)
+            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError, AttributeError):
+                continue
+            if url:
+                return url  # Includes NSFW: never bypass it with another source.
+        return None
     if category in ("anime", "manga"):
         # AniList first (keyless, strong Japanese coverage), then MyAnimeList.
         media_type = "ANIME" if category == "anime" else "MANGA"

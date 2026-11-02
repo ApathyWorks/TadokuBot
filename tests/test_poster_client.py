@@ -66,6 +66,8 @@ def _vndb_hit(url, *, sexual=0.0, violence=0.0, votecount=5):
 @pytest.fixture(autouse=True)
 def _clear_keys(monkeypatch):
     # Default to no API keys so tests are explicit about enabling a source.
+    monkeypatch.delenv("IGDB_CLIENT_ID", raising=False)
+    monkeypatch.delenv("IGDB_CLIENT_SECRET", raising=False)
     monkeypatch.delenv("MAL_CLIENT_ID", raising=False)
     monkeypatch.delenv("GOOGLE_BOOKS_API_KEY", raising=False)
     monkeypatch.delenv("TMDB_API_KEY", raising=False)
@@ -145,12 +147,12 @@ async def test_fetch_poster_returns_none_for_empty_title():
     assert session.calls == []
 
 
-async def test_vndb_game_lookup_parses_image_url_and_downloads():
+async def test_vndb_lookup_parses_image_url_and_downloads():
     session = _FakeSession([
         _vndb_hit("https://t.vndb.org/cv/x.jpg"),
         _FakeResponse(body=b"IMGBYTES"),
     ])
-    out = await poster_client.fetch_poster(session, ["fiction", "game"], "Summer Pockets")
+    out = await poster_client.fetch_poster(session, ["fiction", "vn"], "Summer Pockets")
     assert out == b"IMGBYTES"
     # First call is the VNDB search POST with a cleaned search filter.
     method, url, kwargs = session.calls[0]
@@ -202,12 +204,12 @@ async def test_vndb_rating_at_the_cutoff_is_still_safe():
     assert await poster_client.fetch_poster(session, ["vn"], "Some VN") == b"COVER"
 
 
-async def test_game_with_nsfw_vndb_cover_uses_stand_in_not_steam():
-    # VNDB matched the work, so its NSFW flag stands: no Steam lookup (would IndexError).
-    session = _FakeSession([_vndb_hit("https://t.vndb.org/cv/nsfw.jpg", sexual=2.0)])
+async def test_game_with_nsfw_vndb_fallback_uses_stand_in():
+    # Steam misses; VNDB flags the work, so the original cover is never downloaded.
+    session = _FakeSession([_FakeResponse(json_data=[]), _vndb_hit("https://t.vndb.org/cv/nsfw.jpg", sexual=2.0)])
     out = await poster_client.fetch_poster(session, ["game"], "Some Eroge")
-    assert out is not None
-    assert len(session.calls) == 1
+    assert out == poster_client._nsfw_poster()
+    assert len(session.calls) == 2
 
 
 async def test_nsfw_cover_with_missing_stand_in_yields_no_poster(monkeypatch, tmp_path):
@@ -223,24 +225,22 @@ def test_bundled_stand_in_is_a_png():
         assert f.read(8) == b"\x89PNG\r\n\x1a\n"
 
 
-async def test_game_falls_back_to_steam_when_vndb_misses():
+async def test_game_uses_steam_without_igdb_credentials():
     session = _FakeSession([
-        _FakeResponse(json_data={"results": []}),                    # VNDB: miss
         _FakeResponse(json_data=[{"appid": "2161700", "name": "Persona 3 Reload"}]),  # Steam search
         _FakeResponse(status=200),                                   # HEAD library_600x900 exists
         _FakeResponse(body=b"STEAMCOVER"),                           # download
     ])
     out = await poster_client.fetch_poster(session, ["game"], "Persona 3 Reload")
     assert out == b"STEAMCOVER"
-    # Order: VNDB POST, Steam search GET, HEAD portrait, GET download.
-    assert [c[0] for c in session.calls] == ["POST", "GET", "HEAD", "GET"]
-    assert "steamcommunity.com/actions/SearchApps" in session.calls[1][1]
-    assert session.calls[2][1].endswith("/2161700/library_600x900.jpg")
+    # Order: Steam search GET, HEAD portrait, GET download.
+    assert [c[0] for c in session.calls] == ["GET", "HEAD", "GET"]
+    assert "steamcommunity.com/actions/SearchApps" in session.calls[0][1]
+    assert session.calls[1][1].endswith("/2161700/library_600x900.jpg")
 
 
 async def test_steam_falls_back_to_header_when_no_portrait():
     session = _FakeSession([
-        _FakeResponse(json_data={"results": []}),                    # VNDB miss
         _FakeResponse(json_data=[{"appid": "42", "name": "Old Game"}]),  # Steam search
         _FakeResponse(status=404),                                   # no portrait capsule
         _FakeResponse(status=200),                                   # header.jpg exists
@@ -248,13 +248,13 @@ async def test_steam_falls_back_to_header_when_no_portrait():
     ])
     out = await poster_client.fetch_poster(session, ["game"], "Old Game")
     assert out == b"HEADER"
-    assert session.calls[3][1].endswith("/42/header.jpg")
+    assert session.calls[2][1].endswith("/42/header.jpg")
 
 
 async def test_steam_returns_none_when_no_app_matches():
     session = _FakeSession([
+        _FakeResponse(json_data=[]),               # Steam miss
         _FakeResponse(json_data={"results": []}),  # VNDB miss
-        _FakeResponse(json_data=[]),               # Steam: no match either
     ])
     assert await poster_client.fetch_poster(session, ["game"], "Console Exclusive") is None
 
@@ -456,7 +456,7 @@ async def test_non_200_download_yields_none():
         _vndb_hit("https://x/y.jpg"),
         _FakeResponse(status=404),
     ])
-    assert await poster_client.fetch_poster(session, ["game"], "Summer Pockets") is None
+    assert await poster_client.fetch_poster(session, ["vn"], "Summer Pockets") is None
 
 
 async def test_fetch_poster_memoises_via_cache():
@@ -465,9 +465,9 @@ async def test_fetch_poster_memoises_via_cache():
         _FakeResponse(body=b"IMG"),
     ])
     cache: dict = {}
-    a = await poster_client.fetch_poster(session, ["game"], "Summer Pockets", cache)
+    a = await poster_client.fetch_poster(session, ["vn"], "Summer Pockets", cache)
     # Second call for the same material must hit the cache, issuing no new requests.
-    b = await poster_client.fetch_poster(session, ["game"], "Summer Pockets", cache)
+    b = await poster_client.fetch_poster(session, ["vn"], "Summer Pockets", cache)
     assert a == b == b"IMG"
     assert len(session.calls) == 2  # one search + one download, not four
 

@@ -103,13 +103,22 @@ installs `fonts-dejavu-core` and `fonts-noto-cjk` so both Latin and CJK render (
 the fallback). The bot needs **Embed Links** permission for the plain embed cards and **Attach
 Files** for the rendered profile-card images (in addition to View Channel / Send Messages).
 
+Game-tagged logs look for covers in **IGDB → Steam → VNDB** order. IGDB covers
+PC and console games and checks Japanese alternative/localized names when the
+main title search misses. To enable it, register a **Confidential** application
+in the [Twitch Developer Console](https://dev.twitch.tv/console/apps), use
+`http://localhost` as its redirect URL, and set `IGDB_CLIENT_ID` and
+`IGDB_CLIENT_SECRET` in `.env`. The bot obtains and renews its app token automatically;
+no browser login is needed. Missing credentials or failed lookups fall through
+to Steam, then VNDB. The `vn` tag (including `vn` + `game`) remains VNDB-only.
+
 Add the `nsfw` tag to any log to replace its profile-card cover with
 `images/anime-disgust.png`, overriding other media tags and cached covers.
 Any HTTP(S) links in a log's description are posted beneath its card as clickable
 links, regardless of tags (including logs with no tags). The `youtube` tag is no
 longer required. For `nsfw` logs, these links remain clickable but their previews
 are disabled, so Discord doesn't display thumbnails or playable previews.
-The same replacement is automatic for VNDB-flagged covers, AniList adult titles
+The same replacement is automatic for IGDB erotic-themed games, VNDB-flagged covers, AniList adult titles
 (anime, manga, books/light novels), MyAnimeList `gray`/`black` NSFW ratings, and
 Google Books `MATURE` titles. This uses provider metadata, not image analysis;
 missing ratings may leave a cover unfiltered, so use the explicit tag when needed.
