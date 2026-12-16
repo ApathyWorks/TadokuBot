@@ -9,7 +9,7 @@ disc when they aren't claimed), their name, a one-line note on what they did
 footer line carries the contest name.
 
 Everything is authored in logical pixels, drawn at ``SCALE``x and downsampled to
-``ZOOM``x -- the same pipeline as the leaderboard/daily cards, so it posts at the
+``ZOOM``x -- the same pipeline as the leaderboard cards, so it posts at the
 same width. The CPU-bound render runs off the event loop via ``render``. Names
 are often Japanese, so the font cascade (reused from ``lib.profile_card``) prefers
 a CJK-capable face.

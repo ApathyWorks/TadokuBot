@@ -9,8 +9,8 @@ the current calendar month) to build the rolling/period rankings the API doesn't
 expose directly, and render them as **image cards** (``lib.leaderboard_card``)
 where the top three are drawn larger with medal badges. ``build_*_card`` assemble
 the card model (shared with the scheduled alerts in ``cogs.alerts``, which also
-render the year-end recap this way). ``build_daily_top_card`` builds the
-end-of-day "top logger" spotlight (``lib.daily_card``) for the daily alert.
+render the year-end recap this way). The scheduled weekly recap highlights first
+place and the winner’s top titles on the same card.
 
 When a server has the shame setting on (the default; toggled via ``/shame``),
 ``/weeklyleaderboard`` and ``/monthlyleaderboard`` also append a "shame"
@@ -20,6 +20,7 @@ in that command's window.
 
 import io
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from typing import AsyncIterator, Optional
 
 import discord
@@ -28,7 +29,6 @@ from discord.app_commands import Choice
 from discord.ext import commands
 
 import lib.config_store as config_store
-import lib.daily_card as daily_card
 import lib.leaderboard_card as leaderboard_card
 from lib.membership import departed_names
 import lib.tadoku_client as tadoku
@@ -159,7 +159,7 @@ async def _logs_in_window(
 
     ``until`` is an optional exclusive upper bound: logs at or after it are
     skipped (used to scope to a window that ended before now -- a past calendar
-    month, or yesterday for the daily alert). Left ``None`` the window is
+    month or the last complete week). Left ``None`` the window is
     open-ended up to now. Since logs are newest-first, any too-new logs are seen
     and skipped before the in-window ones on the same pages.
     """
@@ -188,6 +188,7 @@ async def _tally_scores_since(
     until: datetime | None = None,
     *,
     exclude_backlog: bool = False,
+    titles_by_user: dict | None = None,
 ) -> dict[str, list]:
     """Sum each participant's log scores in the window ``[cutoff, until)``.
 
@@ -195,6 +196,7 @@ async def _tally_scores_since(
     ``{user_id: [display_name, total_score]}``; the display name is taken from
     each user's newest log in the window (the first one counted).
     ``exclude_backlog`` omits backlog-tagged logs for weekly/monthly leaderboards.
+    When supplied, fill ``titles_by_user`` in this same pass for the weekly award.
     """
     totals: dict[str, list] = {}
     async for log in _logs_in_window(bot, contest_id, cutoff, until):
@@ -203,8 +205,14 @@ async def _tally_scores_since(
         uid = log["user_id"]
         if uid not in totals:
             # First (newest) log for this user sets the display name.
-            totals[uid] = [log.get("user_display_name", "Unknown"), 0.0]
-        totals[uid][1] += log["score"]
+            totals[uid] = [log.get("user_display_name", "Unknown"), 0]
+        # Preserve ties across different combinations of decimal log scores.
+        points = Decimal(str(log["score"]))
+        totals[uid][1] += points
+        if titles_by_user is not None:
+            titles = titles_by_user.setdefault(uid, {})
+            title = _log_title(log)
+            titles.setdefault(title.casefold(), [title, 0])[1] += points
     return totals
 
 
@@ -219,32 +227,6 @@ def _log_title(log: dict) -> str:
     return " ".join((log.get("description") or "").split()) or "Untitled"
 
 
-async def _tally_day(
-    bot: commands.Bot, contest_id: str, start: datetime, end: datetime
-) -> dict[str, dict]:
-    """Tally each participant's logs in ``[start, end)``, with a per-title breakdown.
-
-    Returns ``{user_id: {"name", "score", "titles"}}``. ``titles`` maps a
-    casefolded title to ``[title, points]`` so repeat logs of the same material
-    (common: several sittings of one manga in a day) collapse into one line with
-    their points summed. The display spellings -- of the person's name and each
-    title -- come from the newest log, like ``_tally_scores_since``.
-    Backlog-tagged logs contribute neither points nor titles to the daily result.
-    """
-    people: dict[str, dict] = {}
-    async for log in _logs_in_window(bot, contest_id, start, end):
-        if _is_backlog(log):
-            continue
-        person = people.setdefault(
-            log["user_id"],
-            {"name": log.get("user_display_name", "Unknown"), "score": 0.0, "titles": {}},
-        )
-        title = _log_title(log)
-        person["titles"].setdefault(title.casefold(), [title, 0.0])[1] += log["score"]
-        person["score"] += log["score"]
-    return people
-
-
 def _rank_by_score(totals: dict[str, list]) -> list[dict]:
     """Turn ``_tally_scores_since`` output into a ranked list of entry dicts.
 
@@ -254,14 +236,16 @@ def _rank_by_score(totals: dict[str, list]) -> list[dict]:
     Each entry mirrors the leaderboard API shape
     (``rank``/``user_display_name``/``score``/``is_tie``) so rendering is uniform.
     """
-    rows = sorted(totals.values(), key=lambda r: r[1], reverse=True)
-    scores = [total for _, total in rows]
+    rows = sorted(totals.items(), key=lambda item: item[1][1], reverse=True)
     ranked = []
-    for name, total in rows:
-        rank = 1 + sum(1 for s in scores if s > total)
-        is_tie = scores.count(total) > 1
+    for position, (uid, (name, total)) in enumerate(rows, start=1):
+        if ranked and total == ranked[-1]["score"]:
+            ranked[-1]["is_tie"] = True
+            rank = ranked[-1]["rank"]
+        else:
+            rank = position
         ranked.append(
-            {"rank": rank, "user_display_name": name, "score": total, "is_tie": is_tie}
+            {"user_id": uid, "rank": rank, "user_display_name": name, "score": total, "is_tie": rank != position}
         )
     return ranked
 
@@ -494,6 +478,7 @@ async def build_period_leaderboard_card(
     title_suffix: str,
     window_phrase: str,
     exclude_backlog: bool = False,
+    logger_of_week: bool = False,
 ) -> tuple[dict, Optional[leaderboard_card.LeaderboardCard]]:
     """Resolve the guild's contest and build a period ranking card.
 
@@ -505,7 +490,8 @@ async def build_period_leaderboard_card(
     the window in the title; ``window_phrase`` is the prose form used in the footer
     and the shame heading. ``until`` bounds the top of the window (``None`` =
     open-ended up to now).
-    Weekly and monthly leaderboard callers set ``exclude_backlog``.
+    Weekly and monthly leaderboard callers set ``exclude_backlog``. Only the
+    scheduled weekly alert sets ``logger_of_week`` and skips non-positive weeks.
 
     Returns ``(contest, card)``. ``card`` is ``None`` when nobody logged anything
     in the window, leaving it to the caller to show an "empty" message (the
@@ -513,15 +499,26 @@ async def build_period_leaderboard_card(
     ``tadoku.TadokuAPIError`` if resolving the contest or tallying logs fails.
     """
     contest = await _resolve_contest(bot, guild_id)
+    titles_by_user = {} if logger_of_week else None
     totals = await _tally_scores_since(
-        bot, contest["id"], cutoff, until=until, exclude_backlog=exclude_backlog
+        bot, contest["id"], cutoff, until=until, exclude_backlog=exclude_backlog,
+        titles_by_user=titles_by_user,
     )
     departed = await departed_names(bot, guild_id)
     totals = {uid: row for uid, row in totals.items() if _normalize_name(row[0]) not in departed}
 
     ranked = _rank_by_score(totals)
-    if not ranked:
+    if not ranked or (logger_of_week and ranked[0]["score"] <= 0):
         return contest, None
+
+    weekly_titles = None
+    if titles_by_user is not None:
+        leader = ranked[0]
+        weekly_titles = []
+        if not leader["is_tie"]:
+            titles = titles_by_user[leader["user_id"]].values()
+            top = sorted(titles, key=lambda row: (-row[1], row[0].casefold()))[:3]
+            weekly_titles = [(name, points) for name, points in top]
 
     # When enabled for this server (on by default), add a call to shame: everyone
     # with contest points overall who logged nothing in the window.
@@ -550,81 +547,9 @@ async def build_period_leaderboard_card(
         footer=f"Top {shown} of {len(ranked)} · points logged in {window_phrase}",
         note_title=note_title,
         note_body=note_body,
-        accent="purple",
+        weekly_titles=weekly_titles,
     )
     return contest, card
-
-
-async def build_daily_top_card(
-    bot: commands.Bot, guild_id: Optional[int], *, day_start: datetime
-) -> tuple[dict, Optional[daily_card.DailyTopCard]]:
-    """Resolve the guild's contest and spotlight the day's top logger.
-
-    Tallies the logs made in the 24 hours from ``day_start`` (a UTC midnight --
-    tadoku.app's own day boundary) and builds the card for whoever earned the most
-    points: their Discord avatar (if they've claimed their tadoku name), their
-    name, the day's total, and every title they logged with its points (most
-    first). A tie for the top goes to the name that sorts first, so the pick is
-    stable across retries.
-
-    Mirrors ``build_period_leaderboard_card``'s contract: returns
-    ``(contest, card)`` with ``card=None`` when nobody earned points that day, and
-    raises ``tadoku.TadokuAPIError`` if resolving the contest or reading logs fails.
-    """
-    contest = await _resolve_contest(bot, guild_id)
-    day_end = day_start + timedelta(days=1)
-    people = await _tally_day(bot, contest["id"], day_start, day_end)
-    departed = await departed_names(bot, guild_id)
-    people = {uid: person for uid, person in people.items() if _normalize_name(person["name"]) not in departed}
-
-    ranked = sorted(
-        people.values(), key=lambda person: (-person["score"], _normalize_name(person["name"]))
-    )
-    if not ranked or ranked[0]["score"] <= 0:
-        return contest, None
-    top = ranked[0]
-
-    streak = _daily_streak(guild_id, top["name"], day_start)
-
-    titles = sorted(top["titles"].values(), key=lambda row: (-row[1], row[0].casefold()))
-    hero = {"name": top["name"]}
-    await _attach_avatars(bot, guild_id, [hero])
-
-    loggers = len(ranked)
-    card = daily_card.DailyTopCard(
-        name=top["name"],
-        score=top["score"],
-        titles=[(title, points) for title, points in titles],
-        date_label=f"{day_start:%A}, {day_start:%B} {day_start.day}, {day_start.year}",
-        footer=f"{contest['title']} · {loggers} {'person' if loggers == 1 else 'people'} logged",
-        avatar=hero.get("avatar"),
-        streak=streak,
-    )
-    return contest, card
-
-
-def _daily_streak(guild_id: Optional[int], name: str, day_start: datetime) -> int:
-    """Consecutive days ``name`` has been ``guild_id``'s top logger, incl. today.
-
-    Reads the previous day's record and extends the streak when the same person
-    topped the day before ``day_start``; a gap or a new person resets it to 1.
-    Re-running for the same day (a retry) keeps the count rather than double-
-    incrementing. Records the result so tomorrow can build on it. Returns 1 (and
-    stores nothing) for a ``None`` guild, which has no persistent settings.
-    """
-    day = [day_start.year, day_start.month, day_start.day]
-    if not guild_id:
-        return 1
-    prev = config_store.get_daily_top(guild_id)
-    streak = 1
-    if prev and _normalize_name(prev["name"]) == _normalize_name(name):
-        yesterday = day_start - timedelta(days=1)
-        if prev["date"] == day:
-            streak = prev["streak"]  # already counted today (a retry)
-        elif prev["date"] == [yesterday.year, yesterday.month, yesterday.day]:
-            streak = prev["streak"] + 1
-    config_store.set_daily_top(guild_id, name, streak, day)
-    return streak
 
 
 class Leaderboard(commands.Cog):

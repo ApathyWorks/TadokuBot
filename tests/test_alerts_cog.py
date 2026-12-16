@@ -1,26 +1,21 @@
 """Tests for the alerts cog (the /alerts command group + the scheduler).
 
-The tadoku-facing card build is covered in test_leaderboard_cog.py, so here we
-monkeypatch ``build_period_leaderboard_card`` / ``build_yearend_card`` (and stub
-the image renderer) and focus on the alert-specific logic: period/window
-computation, the ``/alerts`` on/off/status toggle (which drives every kind),
-and the scheduler's "post once per period, retry on API error, tolerate a bad
-channel" behaviour. Cog callbacks are invoked directly with a fake interaction;
-the scheduler is driven through ``_run_due_alerts`` / ``_maybe_post`` / ``_post``
-with a fixed ``now`` so nothing depends on the wall clock or a live loop.
+The weekly workflow uses the loopback Tadoku server and real PNG renderer.
+The other scheduler tests stub card builders to exercise timing, command
+settings, API retries and Discord channel failures with a fixed clock.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import aiohttp
 import discord
 import pytest
 
 import cogs.alerts as alerts_cog
 import cogs.leaderboard as leaderboard_cog
 import lib.config_store as config_store
-import lib.daily_card as daily_card
 import lib.leaderboard_card as leaderboard_card
 import lib.tadoku_client as tadoku_client
 from tests.conftest import make_interaction
@@ -49,11 +44,11 @@ def _http_error():
     return discord.HTTPException(SimpleNamespace(status=503, reason="err"), "boom")
 
 
-@pytest.fixture(autouse=True)
-def _stub_render(monkeypatch):
-    """Stub the (Pillow) card renderers so alert tests never draw real PNGs."""
-    monkeypatch.setattr(leaderboard_card, "render", AsyncMock(return_value=b"PNGDATA"))
-    monkeypatch.setattr(daily_card, "render", AsyncMock(return_value=b"DAILYPNG"))
+@pytest.fixture
+def rendered(monkeypatch):
+    renderer = AsyncMock(wraps=leaderboard_card.render)
+    monkeypatch.setattr(leaderboard_card, "render", renderer)
+    return renderer
 
 
 @pytest.fixture
@@ -67,23 +62,6 @@ def patched_card(monkeypatch):
 # ---------------------------------------------------------------------------
 # _period_key / _window_for
 # ---------------------------------------------------------------------------
-
-
-def test_period_key_daily_uses_the_calendar_date():
-    now = datetime(2026, 9, 14, 0, 0, tzinfo=timezone.utc)
-    assert alerts_cog._period_key("daily", now) == [2026, 9, 14]
-
-
-@pytest.mark.parametrize("now, expected", [
-    (datetime(2026, 9, 14, 0, 0, tzinfo=timezone.utc), datetime(2026, 9, 13, tzinfo=timezone.utc)),
-    (datetime(2026, 9, 14, 23, 59, tzinfo=timezone.utc), datetime(2026, 9, 13, tzinfo=timezone.utc)),
-    (datetime(2026, 3, 1, 0, 0, tzinfo=timezone.utc), datetime(2026, 2, 28, tzinfo=timezone.utc)),
-    (datetime(2027, 1, 1, 0, 0, tzinfo=timezone.utc), datetime(2026, 12, 31, tzinfo=timezone.utc)),
-    # A non-UTC moment is placed on tadoku's UTC calendar first (15:00 JST = 06:00 UTC).
-    (datetime(2026, 9, 14, 15, 0, tzinfo=timezone(timedelta(hours=9))), datetime(2026, 9, 13, tzinfo=timezone.utc)),
-])
-def test_previous_day_start_is_the_utc_day_that_just_ended(now, expected):
-    assert alerts_cog._previous_day_start(now) == expected
 
 
 def test_period_key_weekly_uses_iso_year_week():
@@ -102,14 +80,12 @@ def test_period_key_yearly_uses_year():
     assert alerts_cog._period_key("yearly", now) == [2026]
 
 
-def test_window_for_weekly_is_rolling_last_seven_days():
-    now = datetime(2026, 7, 8, tzinfo=timezone.utc)
-    cutoff, until, title, phrase = alerts_cog._window_for("weekly", now)
-
-    assert cutoff == now - timedelta(days=leaderboard_cog.WEEKLY_WINDOW_DAYS)
-    assert until is None
-    assert title == "last 7 days"
-    assert phrase == "the last 7 days"
+def test_late_weekly_recap_across_new_year():
+    now = datetime(2027, 1, 6, 16, 35, tzinfo=timezone.utc)
+    cutoff, until, title, _ = alerts_cog._window_for("weekly", now)
+    assert cutoff == datetime(2026, 12, 28, tzinfo=timezone.utc)
+    assert until == datetime(2027, 1, 4, tzinfo=timezone.utc)
+    assert title == "28 Dec 2026 – 03 Jan 2027"
 
 
 def test_window_for_monthly_is_the_previous_month():
@@ -250,10 +226,9 @@ async def test_maybe_post_weekly_posts_when_period_advanced(patched_card):
     channel.send.assert_awaited_once()
     assert isinstance(channel.send.await_args.kwargs["file"], discord.File)
     assert config_store.get_guild_alert(999, "weekly")["last_period"] == alerts_cog._period_key("weekly", now)
-    # Weekly window: rolling last 7 days, open-ended.
     bkwargs = patched_card.await_args.kwargs
-    assert bkwargs["until"] is None
-    assert bkwargs["title_suffix"] == "last 7 days"
+    assert bkwargs["cutoff"] == datetime(2026, 6, 29, tzinfo=timezone.utc)
+    assert bkwargs["until"] == datetime(2026, 7, 6, tzinfo=timezone.utc)
     assert bkwargs["exclude_backlog"] is True
 
 
@@ -427,120 +402,77 @@ async def test_post_handles_a_missing_channel():
 
 
 # ---------------------------------------------------------------------------
-# scheduler: the daily top-logger alert
+# Weekly recap from a saved server configuration through the Discord attachment
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture
-def patched_daily(monkeypatch):
-    """Make build_daily_top_card return a ready card by default."""
-    daily = daily_card.DailyTopCard(
-        name="ruby", score=1.0, titles=[], date_label="d", footer="f"
-    )
-    builder = AsyncMock(return_value=(CONTEST, daily))
-    monkeypatch.setattr(leaderboard_cog, "build_daily_top_card", builder)
-    return builder
-
-
-async def test_maybe_post_daily_posts_yesterdays_top_logger_card(patched_daily, patched_card):
-    channel = _fake_channel(cid=555)
+@pytest.mark.parametrize("scenario", ["winner", "tie", "backlog", "zero"])
+async def test_weekly_recap(tadoku_server, rendered, tmp_path, scenario):
+    channel = _fake_channel()
     bot = _bot_with_channel(channel)
-    config_store.set_guild_alert(999, "daily", enabled=True, channel_id=555, last_period=[2026, 9, 13])
-    cog = alerts_cog.Alerts(bot)
-    now = datetime(2026, 9, 14, 0, 0, 5, tzinfo=timezone.utc)
+    config_store._write({"999": {"alerts": {
+        "daily": {"enabled": True, "channel_id": 555, "last_period": [2026, 7, 11]},
+        "weekly": {"enabled": True, "channel_id": 555, "last_period": [2026, 28]},
+    }, "claims": {"111": "former"}}})
+    missing = discord.NotFound(SimpleNamespace(status=404, reason="Missing"),
+                               {"code": 10007, "message": "Unknown Member"})
+    bot.get_guild = lambda gid: SimpleNamespace(fetch_member=AsyncMock(side_effect=missing))
+    tadoku_server.set_response("/contests/latest-official", 200, CONTEST)
+    tadoku_server.set_response("/contests/c1/leaderboard", 200, {
+        "entries": [{"user_id": "idle", "user_display_name": "Idle", "score": 20}],
+    })
 
-    await cog._maybe_post(999, "daily", now)
+    def log(name, score, when, title="", **fields):
+        return dict(user_id=name, user_display_name=name, score=score, description=title,
+                    created_at=f"2026-07-{when}Z", **fields)
 
-    patched_daily.assert_awaited_once_with(bot, 999, day_start=datetime(2026, 9, 13, tzinfo=timezone.utc))
-    patched_card.assert_not_awaited()
-    # Rendered with the daily card renderer, not the leaderboard one.
-    daily_card.render.assert_awaited_once()
-    leaderboard_card.render.assert_not_awaited()
-    sent = channel.send.await_args.kwargs["file"]
-    assert sent.filename == "top-logger.png"
-    assert config_store.get_guild_alert(999, "daily")["last_period"] == [2026, 9, 14]
+    logs = [
+        log("Late", 999, "13T00:00:00"),
+        log("former", 900, "12T23:59:59"),
+        log("Rin", 800, "12T16:00:00", "Backlog", tags=[" BackLog "]),
+        log("Deleted", 700, "12T15:00:00", deleted=True),
+        log("Rin", 30, "12T14:00:00", "Summer Pockets"),
+        log("Kai", 60, "11T15:00:00"),
+        log("Rin", 10, "09T17:00:00", "よつばと！"),
+        log("Rin", 5, "08T17:00:00", "   "),
+        log("Rin", 1, "07T17:00:00", "Fourth title"),
+        log("Rin", 20, "06T00:00:00", "summer   pockets"),
+        log("Early", 999, "05T23:59:59"),
+    ]
+    if scenario == "tie":
+        logs = [log("Rin", 0.1, "12T12:00:00"), log("Kai", 0.3, "08T12:00:00"),
+                log("Rin", 0.2, "06T12:00:00")]
+    elif scenario == "backlog":
+        logs = [log("Kai", 99, "12T12:00:00", tags=["backlog"])]
+    elif scenario == "zero":
+        logs = [log("Kai", 0, "12T12:00:00")]
 
+    async with aiohttp.ClientSession() as bot.session:
+        cog = alerts_cog.Alerts(bot)
+        tadoku_server.set_response("/contests/c1/logs", 200, {"logs": logs})
+        await cog._run_due_alerts(datetime(2026, 7, 12, tzinfo=timezone.utc))
+        channel.send.assert_not_awaited()  # retired daily post
+        tadoku_server.set_response("/contests/c1/logs", 503, {})
+        await cog._run_due_alerts(datetime(2026, 7, 13, tzinfo=timezone.utc))
+        channel.send.assert_not_awaited()
+        tadoku_server.set_response("/contests/c1/logs", 200, {"logs": logs})
+        await cog._run_due_alerts(datetime(2026, 7, 14, 9, tzinfo=timezone.utc))
+        await alerts_cog.Alerts(bot)._run_due_alerts(datetime(2026, 7, 15, tzinfo=timezone.utc))
 
-async def test_maybe_post_daily_skips_a_day_already_posted(patched_daily):
-    channel = _fake_channel(cid=555)
-    bot = _bot_with_channel(channel)
-    config_store.set_guild_alert(999, "daily", enabled=True, channel_id=555, last_period=[2026, 9, 14])
-    cog = alerts_cog.Alerts(bot)
+    assert config_store.get_guild_alert(999, "weekly")["last_period"] == [2026, 29]
+    if scenario in ("backlog", "zero"):
+        channel.send.assert_not_awaited()
+        return
 
-    await cog._maybe_post(999, "daily", datetime(2026, 9, 14, 13, tzinfo=timezone.utc))
-
-    patched_daily.assert_not_awaited()
-    channel.send.assert_not_awaited()
-
-
-async def test_maybe_post_daily_marks_done_when_nobody_logged(monkeypatch):
-    monkeypatch.setattr(leaderboard_cog, "build_daily_top_card", AsyncMock(return_value=(CONTEST, None)))
-    channel = _fake_channel(cid=555)
-    bot = _bot_with_channel(channel)
-    config_store.set_guild_alert(999, "daily", enabled=True, channel_id=555, last_period=[2026, 9, 13])
-    cog = alerts_cog.Alerts(bot)
-
-    await cog._maybe_post(999, "daily", datetime(2026, 9, 14, tzinfo=timezone.utc))
-
-    channel.send.assert_not_awaited()
-    assert config_store.get_guild_alert(999, "daily")["last_period"] == [2026, 9, 14]
-
-
-async def test_maybe_post_daily_retries_after_an_api_error(monkeypatch):
-    monkeypatch.setattr(
-        leaderboard_cog, "build_daily_top_card",
-        AsyncMock(side_effect=tadoku_client.TadokuAPIError("boom")),
-    )
-    channel = _fake_channel(cid=555)
-    bot = _bot_with_channel(channel)
-    config_store.set_guild_alert(999, "daily", enabled=True, channel_id=555, last_period=[2026, 9, 13])
-    cog = alerts_cog.Alerts(bot)
-
-    await cog._maybe_post(999, "daily", datetime(2026, 9, 14, tzinfo=timezone.utc))
-
-    channel.send.assert_not_awaited()
-    assert config_store.get_guild_alert(999, "daily")["last_period"] == [2026, 9, 13]
-
-
-async def test_maybe_post_never_posted_kind_starts_at_its_next_boundary(patched_daily):
-    channel = _fake_channel(cid=555)
-    bot = _bot_with_channel(channel)
-    config_store.set_guild_alert(999, "daily", enabled=True, channel_id=555)  # no last_period
-    cog = alerts_cog.Alerts(bot)
-    now = datetime(2026, 9, 14, 15, tzinfo=timezone.utc)
-
-    await cog._maybe_post(999, "daily", now)
-
-    # Seeded instead of posted, so nobody gets a surprise recap mid-afternoon.
-    patched_daily.assert_not_awaited()
-    channel.send.assert_not_awaited()
-    assert config_store.get_guild_alert(999, "daily")["last_period"] == [2026, 9, 14]
-
-
-async def test_existing_alerts_pick_up_the_daily_post_without_rerunning_alerts_on(
-    patched_daily, patched_card
-):
-    # A server that turned alerts on before the daily kind existed: only weekly
-    # (and friends) are stored. Daily follows that switch and channel.
-    channel = _fake_channel(cid=555)
-    bot = _bot_with_channel(channel)
-    config_store.set_guild_alert(999, "weekly", enabled=True, channel_id=555, last_period=[2026, 38])
-    cog = alerts_cog.Alerts(bot)
-
-    # First tick after deploy: daily is seeded, nothing is posted.
-    await cog._run_due_alerts(datetime(2026, 9, 14, 15, tzinfo=timezone.utc))
-    channel.send.assert_not_awaited()
-
-    # Next midnight: the day that just ended gets its top-logger card.
-    await cog._run_due_alerts(datetime(2026, 9, 15, 0, tzinfo=timezone.utc))
-    patched_daily.assert_awaited_once_with(bot, 999, day_start=datetime(2026, 9, 14, tzinfo=timezone.utc))
     channel.send.assert_awaited_once()
-
-
-async def test_alerts_off_stops_the_daily_post_too(fake_bot):
-    config_store.set_guild_alert(999, "weekly", enabled=True, channel_id=555)
-    cog = alerts_cog.Alerts(fake_bot)
-
-    await cog.alerts_off.callback(cog, _guild_interaction())
-
-    assert config_store.get_guild_alert(999, "daily")["enabled"] is False
+    attachment = channel.send.await_args.kwargs["file"]
+    (tmp_path / f"{scenario}.png").write_bytes(attachment.fp.read())
+    card = rendered.await_args.args[0]
+    assert card.subtitle == "06 Jul 2026 – 12 Jul 2026"
+    assert card.note_body == "Idle"
+    if scenario == "tie":
+        assert [(row["name"], row["rank"]) for row in card.entries] == [("Rin", 1), ("Kai", 1)]
+        assert card.weekly_titles == []
+    else:
+        assert [(row["name"], row["score"]) for row in card.entries] == [("Rin", 66), ("Kai", 60)]
+        assert card.weekly_titles == [("Summer Pockets", 50), ("よつばと！", 10), ("Untitled", 5)]

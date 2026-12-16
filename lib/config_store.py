@@ -120,47 +120,9 @@ def set_guild_shame(guild_id: int, enabled: bool) -> None:
     _write(data)
 
 
-def get_daily_top(guild_id: int) -> dict | None:
-    """Return the last-recorded daily top logger for ``guild_id``, or ``None``.
-
-    The dict has ``name`` (the tadoku display name), ``streak`` (how many days in
-    a row they were the top logger, up to and including ``date``), and ``date``
-    (the day they last topped, as ``[year, month, day]``). Used by the daily card
-    to show a multi-day streak. ``None`` means no daily card has been built yet.
-    """
-    entry = _read().get(str(guild_id))
-    if not entry:
-        return None
-    return entry.get("daily_top")
-
-
-def set_daily_top(guild_id: int, name: str, streak: int, date: list[int]) -> None:
-    """Record ``guild_id``'s daily top logger and their current streak.
-
-    Stored alongside the guild's other settings (contest pin, shame toggle,
-    alerts), so it never clears them. ``date`` is ``[year, month, day]`` for the
-    day just recapped, letting the next day tell whether the streak continues.
-    """
-    data = _read()
-    entry = data.get(str(guild_id), {})
-    entry["daily_top"] = {"name": name, "streak": streak, "date": date}
-    data[str(guild_id)] = entry
-    _write(data)
-
-
-# The automatic alerts, each configured independently per guild. All of them share
-# one on/off switch and channel via ``/alerts``, but keep their own ``last_period``
-# marker so they fire on their own boundaries (midnight / Monday / the 1st / Jan 1).
-# ``daily`` comes first so a Monday's day recap posts ahead of the week's wrap-up.
-ALERT_KINDS = ("daily", "weekly", "monthly", "yearly")
-
-# Kinds added after ``/alerts`` shipped, mapped to the kind whose switch and
-# channel they follow until a guild's own settings for them are written. A guild
-# that turned alerts on before ``daily`` existed has no daily entry; rather than
-# stay silent until an admin re-runs ``/alerts on``, its daily alert follows the
-# weekly one (the representative kind ``/alerts status`` reports). The next
-# ``/alerts on|off`` writes daily's own settings, ending the fallback.
-_ALERT_FALLBACK = {"daily": "weekly"}
+# Shared switch and channel, with a separate last_period for each schedule.
+# Old daily settings and streaks are inert and need no data migration.
+ALERT_KINDS = ("weekly", "monthly", "yearly")
 
 
 def get_guild_alert(guild_id: int, kind: str) -> dict:
@@ -171,24 +133,17 @@ def get_guild_alert(guild_id: int, kind: str) -> dict:
 
       * ``enabled``     -- whether the alert posts automatically (default False).
       * ``channel_id``  -- the channel to post in (int), or ``None`` if unset.
-      * ``last_period`` -- the last period already posted, as ``[year, month,
-        day]`` (daily), ``[year, week]`` (weekly), ``[year, month]`` (monthly) or
-        ``[year]`` (yearly), or ``None`` if never posted. The scheduler uses this
-        to fire once per period and to avoid re-posting.
-
-    A kind in ``_ALERT_FALLBACK`` takes ``enabled``/``channel_id`` from the kind it
-    follows for as long as its own entry lacks them (never ``last_period``, which
-    is always per-kind).
+      * ``last_period`` -- ISO [year, week], [year, month] or [year], or None
+        if the scheduler has never handled this kind.
     """
     if kind not in ALERT_KINDS:
         raise ValueError(f"unknown alert kind: {kind!r}")
     entry = _read().get(str(guild_id)) or {}
     alerts = entry.get("alerts") or {}
     settings = alerts.get(kind) or {}
-    followed = alerts.get(_ALERT_FALLBACK.get(kind)) or {}
     return {
-        "enabled": settings.get("enabled", followed.get("enabled", False)),
-        "channel_id": settings.get("channel_id", followed.get("channel_id")),
+        "enabled": settings.get("enabled", False),
+        "channel_id": settings.get("channel_id"),
         "last_period": settings.get("last_period"),
     }
 
