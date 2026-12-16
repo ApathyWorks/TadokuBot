@@ -45,9 +45,9 @@ reject unauthorized users with an ephemeral message.
 ## Scheduled alerts
 
 Logs tagged `backlog` (case-insensitive) do not contribute points to the daily
-top-logger spotlight or weekly leaderboards, including automatic weekly posts.
-Backlog-only participants are excluded from those rankings; for weekly inactivity
-callouts, they count as having no qualifying logs. Monthly and cumulative/year-end
+top-logger spotlight or weekly/monthly leaderboards, including automatic posts.
+Backlog-only participants are excluded from those rankings; for weekly/monthly
+inactivity callouts, they count as having no qualifying logs. Cumulative/year-end
 standings still include backlog points.
 
 `/alerts on channel:#somewhere` opts a server into four automatic posts (all times **UTC**, which is
@@ -80,10 +80,16 @@ starting the next midnight — no need to run `/alerts on` again.
 ## Live log feed
 
 `/log on channel:#somewhere` turns on a live feed of the server's current contest: every **1
-minute** the bot checks tadoku.app for new logs and posts each one — who logged it, what they
-logged (activity, amount or tracked duration, title, language), and the points — to the channel as
-an embed **card**, one per log, colour-coded by activity. Listening totals combine legacy
-minute-unit logs with Tadoku's newer time-tracked listening sessions.
+minute** the bot reads the contest's event feed on tadoku.app and posts each newly submitted log —
+who logged it, what they logged (activity, amount or tracked duration, title, language), and the
+points — to the channel as an embed **card**, one per log, colour-coded by activity. Listening
+totals combine legacy minute-unit logs with Tadoku's newer time-tracked listening sessions.
+
+The channel stays in sync with tadoku.app. When a posted log is edited (title, amount, tags, or its
+contest score), its card is edited in place — re-rendered with the log's and the logger's current
+numbers — and the links beneath it follow. When a log is withdrawn from the contest or deleted, its
+card and links are deleted. If someone deletes a card by hand, the bot stops following that log
+instead of reposting it.
 
 If the logger has linked their Discord account with [`/claim`](#discord--tadoku-matching), the log
 instead posts as a rendered **profile card image** (dark-themed): their Discord avatar, their
@@ -97,13 +103,22 @@ installs `fonts-dejavu-core` and `fonts-noto-cjk` so both Latin and CJK render (
 the fallback). The bot needs **Embed Links** permission for the plain embed cards and **Attach
 Files** for the rendered profile-card images (in addition to View Channel / Send Messages).
 
+Game-tagged logs look for covers in **IGDB → Steam → VNDB** order. IGDB covers
+PC and console games and checks Japanese alternative/localized names when the
+main title search misses. To enable it, register a **Confidential** application
+in the [Twitch Developer Console](https://dev.twitch.tv/console/apps), use
+`http://localhost` as its redirect URL, and set `IGDB_CLIENT_ID` and
+`IGDB_CLIENT_SECRET` in `.env`. The bot obtains and renews its app token automatically;
+no browser login is needed. Missing credentials or failed lookups fall through
+to Steam, then VNDB. The `vn` tag (including `vn` + `game`) remains VNDB-only.
+
 Add the `nsfw` tag to any log to replace its profile-card cover with
 `images/anime-disgust.png`, overriding other media tags and cached covers.
 Any HTTP(S) links in a log's description are posted beneath its card as clickable
 links, regardless of tags (including logs with no tags). The `youtube` tag is no
 longer required. For `nsfw` logs, these links remain clickable but their previews
 are disabled, so Discord doesn't display thumbnails or playable previews.
-The same replacement is automatic for VNDB-flagged covers, AniList adult titles
+The same replacement is automatic for IGDB erotic-themed games, VNDB-flagged covers, AniList adult titles
 (anime, manga, books/light novels), MyAnimeList `gray`/`black` NSFW ratings, and
 Google Books `MATURE` titles. This uses provider metadata, not image analysis;
 missing ratings may leave a cover unfiltered, so use the explicit tag when needed.
@@ -115,10 +130,23 @@ from below — with their avatar and new rank. It compares the live top 20 again
 positions, so the first check after enabling (or after `/set_contest` changes the contest) only sets a
 baseline and posts nothing. At most a few cards fire per poll so a big reshuffle can't flood the feed.
 
-Only logs made *after* you run `/log on` are posted (no backlog dump); a per-server high-water mark
-keeps it from repeating. A burst is capped per poll with an "…and N more" note. `/log off` stops it;
-`/log status` shows the channel. Defaults to the channel you run `/log on` in, and the bot must be
-able to post there.
+Only logs submitted *after* the feed starts are posted (no backlog dump), including an existing log
+that is submitted to the contest later. The bot remembers its place in the event feed and which
+message belongs to which log, so after a restart it picks up exactly where it stopped, edits and
+deletions made while it was offline included. A burst posts at most 20 logs per poll; the rest follow
+on the next polls instead of being dropped. `/log off` stops it; turning it back on skips whatever
+happened while it was off, but cards already posted keep following their logs. Switching contests
+(`/set_contest`, or a new official round) starts the new contest from now and leaves the old
+contest's cards as they are. `/log status` shows the channel. Defaults to the channel you run
+`/log on` in, and the bot must be able to post there.
+
+Tadoku or Discord failures leave the affected event pending for the next poll.
+If posting a card succeeds but its links fail, the saved card is reused on retry.
+After upgrading from the old feed, the first poll starts at the latest event;
+older cards have no stored message IDs and cannot be updated. Initial activation
+also seeds on the first poll, so submissions before that poll may be skipped.
+Events that Tadoku makes visible late behind the saved cursor are not recovered
+by this forward-only feed.
 
 ## Discord ↔ Tadoku matching
 
