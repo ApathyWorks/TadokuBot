@@ -178,17 +178,6 @@ async def test_yearend_excludes_departed_members_before_podium(fake_bot):
     assert "1 participants" in card.footer
 
 
-async def test_daily_winner_excludes_departed_members(fake_bot):
-    _departed_member(fake_bot)
-    _serve_day(_day_log("u1", "ruby", 100, 12), _day_log("u2", "ryun", 10, 10))
-    _, card = await leaderboard_cog.build_daily_top_card(fake_bot, 999, day_start=DAY)
-    assert (card.name, card.score) == ("ryun", 10)
-    assert "1 person logged" in card.footer
-    _serve_day(_day_log("u1", "ruby", 100, 12))
-    _, card = await leaderboard_cog.build_daily_top_card(fake_bot, 999, day_start=DAY)
-    assert card is None
-
-
 async def test_leaderboard_defers_before_calling_the_api(fake_bot):
     cog = leaderboard_cog.Leaderboard(fake_bot)
     interaction = make_interaction(guild_id=999)
@@ -891,7 +880,7 @@ async def test_monthly_command_tallies_from_start_of_month(fake_bot, monkeypatch
     # 00:00:00 UTC and until is the 1st of next month.
     captured = {}
 
-    async def fake_tally(bot, contest_id, cutoff, until=None, *, exclude_backlog=False):
+    async def fake_tally(bot, contest_id, cutoff, until=None, **kwargs):
         captured["cutoff"] = cutoff
         captured["until"] = until
         return {"u1": ["ruby", 5.0]}
@@ -916,7 +905,7 @@ async def test_monthly_command_tallies_from_start_of_month(fake_bot, monkeypatch
 async def test_monthly_command_uses_explicit_month_and_year(fake_bot, monkeypatch):
     captured = {}
 
-    async def fake_tally(bot, contest_id, cutoff, until=None, *, exclude_backlog=False):
+    async def fake_tally(bot, contest_id, cutoff, until=None, **kwargs):
         captured["cutoff"] = cutoff
         captured["until"] = until
         return {"u1": ["ruby", 5.0]}
@@ -932,6 +921,7 @@ async def test_monthly_command_uses_explicit_month_and_year(fake_bot, monkeypatc
     assert captured["cutoff"] == datetime(2026, 6, 1, tzinfo=timezone.utc)
     assert captured["until"] == datetime(2026, 7, 1, tzinfo=timezone.utc)
     card = _rendered_card()
+    assert card.weekly_titles is None
     assert "June 2026" in card.subtitle
     assert "June 2026" in card.footer
 
@@ -939,7 +929,7 @@ async def test_monthly_command_uses_explicit_month_and_year(fake_bot, monkeypatc
 async def test_monthly_command_defaults_year_to_current_when_only_month_given(fake_bot, monkeypatch):
     captured = {}
 
-    async def fake_tally(bot, contest_id, cutoff, until=None, *, exclude_backlog=False):
+    async def fake_tally(bot, contest_id, cutoff, until=None, **kwargs):
         captured["cutoff"] = cutoff
         return {"u1": ["ruby", 5.0]}
 
@@ -958,7 +948,7 @@ async def test_monthly_command_defaults_year_to_current_when_only_month_given(fa
 async def test_monthly_command_december_until_rolls_into_next_year(fake_bot, monkeypatch):
     captured = {}
 
-    async def fake_tally(bot, contest_id, cutoff, until=None, *, exclude_backlog=False):
+    async def fake_tally(bot, contest_id, cutoff, until=None, **kwargs):
         captured["until"] = until
         return {"u1": ["ruby", 5.0]}
 
@@ -1117,6 +1107,7 @@ async def test_period_card_attaches_claimed_members_avatars(fake_bot):
 
     await cog.weeklyleaderboard.callback(cog, interaction)
 
+    assert _rendered_card().weekly_titles is None
     entries = {e["name"]: e for e in _rendered_card().entries}
     assert entries["ruby"]["avatar"] == b"AVATAR"
     assert entries["stranger"].get("avatar") is None
@@ -1134,198 +1125,3 @@ async def test_yearend_card_uses_configured_contest(fake_bot):
 
     assert contest == CONFIGURED_CONTEST
     assert "Configured Contest" in card.title
-
-
-# ---------------------------------------------------------------------------
-# build_daily_top_card (the daily alert's top-logger spotlight)
-# ---------------------------------------------------------------------------
-
-DAY = datetime(2026, 9, 13, tzinfo=timezone.utc)
-
-
-def _day_log(user_id, name, score, hour, description="Summer Pockets", deleted=False, day=DAY):
-    log = _log(user_id, name, score, _iso(day + timedelta(hours=hour)), deleted=deleted)
-    log["description"] = description
-    return log
-
-
-def _serve_day(*logs):
-    """Serve ``logs`` newest-first, as the API does."""
-    ordered = sorted(logs, key=lambda log: log["created_at"], reverse=True)
-    tadoku_client.list_contest_logs.side_effect = _log_pager({0: ordered})
-
-
-async def test_daily_card_excludes_backlog_from_winner_and_title_totals(fake_bot):
-    backlog = _day_log("u1", "ruby", 1000, 20, "Old reading")
-    backlog["tags"] = ["book", " BackLog "]
-    _serve_day(backlog, _day_log("u1", "ruby", 5, 10), _day_log("u2", "ryun", 10, 9))
-    _, card = await leaderboard_cog.build_daily_top_card(fake_bot, 999, day_start=DAY)
-    assert (card.name, card.score) == ("ryun", 10)
-    _serve_day(backlog, _day_log("u1", "ruby", 5, 10, "Fresh reading"))
-    _, card = await leaderboard_cog.build_daily_top_card(fake_bot, 999, day_start=DAY)
-    assert card.score == 5
-    assert card.titles == [("Fresh reading", 5)]
-
-
-async def test_daily_card_backlog_only_is_empty(fake_bot):
-    backlog = _day_log("u1", "ruby", 1000, 20)
-    backlog["tags"] = ["backlog"]
-    _serve_day(backlog)
-    _, card = await leaderboard_cog.build_daily_top_card(fake_bot, 999, day_start=DAY)
-    assert card is None
-
-
-async def test_daily_card_spotlights_the_top_scorer_with_their_titles(fake_bot):
-    _serve_day(
-        _day_log("u1", "ruby", 30, 20, "呪術廻戦"),
-        _day_log("u1", "ruby", 12, 9, "Summer Pockets"),
-        _day_log("u1", "ruby", 5, 8, "呪術廻戦"),
-        _day_log("u2", "ryun", 20, 12),
-    )
-
-    contest, card = await leaderboard_cog.build_daily_top_card(fake_bot, 999, day_start=DAY)
-
-    assert contest == LATEST_OFFICIAL
-    assert card.name == "ruby"
-    assert card.score == 47.0
-    # Repeat logs of a title collapse into one line; most points first.
-    assert card.titles == [("呪術廻戦", 35.0), ("Summer Pockets", 12.0)]
-    assert card.date_label == "Sunday, September 13, 2026"
-    assert card.footer == "2026 Round 4 · 2 people logged"
-
-
-async def test_daily_card_counts_only_that_day_and_skips_deleted_logs(fake_bot):
-    _serve_day(
-        _day_log("u2", "ryun", 500, 0, day=DAY + timedelta(days=1)),   # next day: excluded
-        _day_log("u1", "ruby", 10, 23),
-        _day_log("u2", "ryun", 400, 22, deleted=True),                 # deleted: excluded
-        _day_log("u2", "ryun", 4, 0),                                  # midnight: included
-        _day_log("u2", "ryun", 900, -1),                               # previous day: excluded
-    )
-
-    _contest, card = await leaderboard_cog.build_daily_top_card(fake_bot, 999, day_start=DAY)
-
-    assert card.name == "ruby" and card.score == 10.0
-    assert card.footer.endswith("2 people logged")
-
-
-async def test_daily_card_titles_group_case_insensitively_and_blank_is_untitled(fake_bot):
-    _serve_day(
-        _day_log("u1", "ruby", 3, 10, "summer  pockets"),
-        _day_log("u1", "ruby", 4, 11, "Summer Pockets"),     # newest spelling wins
-        _day_log("u1", "ruby", 2, 9, None),
-        _day_log("u1", "ruby", 1, 8, "   "),
-    )
-
-    _contest, card = await leaderboard_cog.build_daily_top_card(fake_bot, 999, day_start=DAY)
-
-    assert card.titles == [("Summer Pockets", 7.0), ("Untitled", 3.0)]
-
-
-async def test_daily_card_is_none_when_nobody_logged(fake_bot):
-    _serve_day()
-
-    contest, card = await leaderboard_cog.build_daily_top_card(fake_bot, 999, day_start=DAY)
-
-    assert contest == LATEST_OFFICIAL
-    assert card is None
-
-
-async def test_daily_card_is_none_when_nobody_earned_points(fake_bot):
-    _serve_day(_day_log("u1", "ruby", 0, 10))
-
-    _contest, card = await leaderboard_cog.build_daily_top_card(fake_bot, 999, day_start=DAY)
-
-    assert card is None
-
-
-async def test_daily_card_breaks_a_tie_by_name_so_retries_agree(fake_bot):
-    _serve_day(_day_log("u1", "zeta", 20, 10), _day_log("u2", "Alpha", 20, 11))
-
-    _contest, card = await leaderboard_cog.build_daily_top_card(fake_bot, 999, day_start=DAY)
-
-    assert card.name == "Alpha"
-
-
-async def test_daily_card_footer_is_singular_when_one_person_logged(fake_bot):
-    _serve_day(_day_log("u1", "ruby", 20, 10))
-
-    _contest, card = await leaderboard_cog.build_daily_top_card(fake_bot, 999, day_start=DAY)
-
-    assert card.footer.endswith("1 person logged")
-
-
-async def test_daily_card_attaches_the_claimed_top_loggers_avatar(fake_bot):
-    from types import SimpleNamespace
-
-    config_store.set_claim(999, 222, "Ruby")  # claims match names case-insensitively
-    user = SimpleNamespace(display_avatar=SimpleNamespace(read=AsyncMock(return_value=b"AVATAR")))
-    fake_bot.get_user = lambda uid: user if uid == 222 else None
-    fake_bot.fetch_user = AsyncMock()
-    _serve_day(_day_log("u1", "ruby", 30, 10))
-
-    _contest, card = await leaderboard_cog.build_daily_top_card(fake_bot, 999, day_start=DAY)
-
-    assert card.avatar == b"AVATAR"
-
-
-async def test_daily_card_unclaimed_top_logger_gets_the_placeholder(fake_bot):
-    _serve_day(_day_log("u1", "ruby", 30, 10))
-
-    _contest, card = await leaderboard_cog.build_daily_top_card(fake_bot, 999, day_start=DAY)
-
-    assert card.avatar is None
-
-
-async def test_daily_card_uses_the_guilds_configured_contest(fake_bot):
-    config_store.set_guild_contest(999, "configured-id", "Configured Contest")
-    _serve_day(_day_log("u1", "ruby", 30, 10))
-
-    contest, card = await leaderboard_cog.build_daily_top_card(fake_bot, 999, day_start=DAY)
-
-    assert contest == CONFIGURED_CONTEST
-    assert tadoku_client.list_contest_logs.await_args.args[1] == "configured-id"
-    assert card.footer.startswith("Configured Contest")
-
-
-async def _top_on(fake_bot, name, day, uid="u1"):
-    """Build the daily card for one day where ``name`` is the sole top logger."""
-    _serve_day(_day_log(uid, name, 30, 10, day=day))
-    _contest, card = await leaderboard_cog.build_daily_top_card(fake_bot, 999, day_start=day)
-    return card
-
-
-async def test_daily_streak_is_one_on_the_first_day(fake_bot):
-    card = await _top_on(fake_bot, "ruby", DAY)
-    assert card.streak == 1
-
-
-async def test_daily_streak_grows_on_consecutive_days_topping(fake_bot):
-    await _top_on(fake_bot, "ruby", DAY - timedelta(days=1))
-    card = await _top_on(fake_bot, "ruby", DAY)
-    assert card.streak == 2
-
-
-async def test_daily_streak_resets_after_a_missed_day(fake_bot):
-    await _top_on(fake_bot, "ruby", DAY - timedelta(days=2))  # gap: no DAY-1 record
-    card = await _top_on(fake_bot, "ruby", DAY)
-    assert card.streak == 1
-
-
-async def test_daily_streak_resets_when_a_different_person_tops(fake_bot):
-    await _top_on(fake_bot, "ruby", DAY - timedelta(days=1))
-    card = await _top_on(fake_bot, "ryun", DAY, uid="u2")
-    assert card.streak == 1
-
-
-async def test_daily_streak_is_idempotent_across_a_same_day_retry(fake_bot):
-    await _top_on(fake_bot, "ruby", DAY - timedelta(days=1))
-    first = await _top_on(fake_bot, "ruby", DAY)
-    retry = await _top_on(fake_bot, "ruby", DAY)  # same day again (a retry)
-    assert first.streak == 2 and retry.streak == 2
-
-
-async def test_daily_streak_matches_names_case_insensitively(fake_bot):
-    await _top_on(fake_bot, "Ruby ", DAY - timedelta(days=1))  # trailing space + case
-    card = await _top_on(fake_bot, "ruby", DAY)
-    assert card.streak == 2
