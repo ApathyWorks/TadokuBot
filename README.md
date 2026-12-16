@@ -44,38 +44,36 @@ reject unauthorized users with an ephemeral message.
 
 ## Scheduled alerts
 
-Logs tagged `backlog` (case-insensitive) do not contribute points to the daily
-top-logger spotlight or weekly/monthly leaderboards, including automatic posts.
+Logs tagged `backlog` (case-insensitive) do not contribute points to Logger of
+the Week or weekly/monthly leaderboards, including automatic posts.
 Backlog-only participants are excluded from those rankings; for weekly/monthly
 inactivity callouts, they count as having no qualifying logs. Cumulative/year-end
 standings still include backlog points.
 
-`/alerts on channel:#somewhere` opts a server into four automatic posts (all times **UTC**, which is
+`/alerts on channel:#somewhere` opts a server into three automatic posts (all times **UTC**, which is
 also [tadoku.app](https://tadoku.app)'s own clock — the site's contest days roll over at 00:00 UTC
 too), each for that server's current contest — one on/off switch, one channel (defaults to the
 channel you run `/alerts on` in):
 
 | Alert | When | Content |
 | --- | --- | --- |
-| Daily | End of each day (**00:00**) | A **top logger** spotlight for the day that just ended: their Discord avatar, name, points earned that day, every title they logged with its points, and — once they've topped two or more days running — a **streak** count of their consecutive days on top. |
-| Weekly | Start of each week (**Monday 00:00**) | The rolling last-7-days ranking (same as `/weeklyleaderboard`). |
+| Weekly | **Monday 00:00** | The previous Monday–Sunday standings, featuring **Logger of the Week** for the highest total points and up to three top titles. Tied winners share the award without a title list. |
 | Monthly | The **1st, 00:00** | The just-ended month's ranking (same as `/monthlyleaderboard` for that month). |
 | Year-end | **Jan 1, 00:00** | The contest's final cumulative standings (same as `/leaderboard`), topped with a **top-3 podium congratulation**. |
 
-Each alert is posted as a rendered **image card** (the same one `/weeklyleaderboard`,
-`/monthlyleaderboard` and the year-end recap draw, plus the daily top-logger card), so the bot needs
-**Attach Files** permission in the chosen channel. The daily card only shows a Discord avatar when the
-top logger has linked their tadoku name with `/claim`; otherwise it draws a placeholder. A day nobody
-logged anything posts nothing.
+The scheduled weekly recap always covers the last complete UTC week, even after
+downtime. The on-demand `/weeklyleaderboard` and `/weeklycard` still use the last
+seven days. Weeks without positive scores are skipped. Existing alert channels
+receive the weekly award automatically. Nightly spotlights and daily streaks are retired.
 
-`/alerts off` disables all four; `/alerts status` shows the current channel. A background task
+Each alert is an **image card** and requires **Attach Files** permission in the chosen
+channel. Use `/claim` to show your Discord avatar alongside your score.
+
+`/alerts off` disables all three posts. `/alerts status` shows the current channel. A background task
 checks every hour **on** the hour and posts each alert at most once per period, so a wrap-up lands at
 midnight sharp — not at whatever minute past the hour the bot last restarted on — and still goes out
 on a later tick if the bot was down at midnight. The bot must be able to post in the chosen
 channel — `/alerts on` refuses one it can't send to.
-
-Servers that turned alerts on before the daily post existed get it automatically, in the same channel,
-starting the next midnight — no need to run `/alerts on` again.
 
 ## Live log feed
 
@@ -151,7 +149,7 @@ by this forward-only feed.
 ## Discord ↔ Tadoku matching
 
 Leaderboards automatically omit linked participants who have left this Discord
-server. This applies to `/leaderboard`, weekly/monthly rankings, daily spotlights,
+server. This applies to `/leaderboard`, weekly/monthly rankings, Logger of the Week,
 year-end standings, and inactivity callouts. Membership is checked live when a
 new leaderboard is generated; rejoining restores the participant on the next
 post without reclaiming their name. Existing messages are not edited.
