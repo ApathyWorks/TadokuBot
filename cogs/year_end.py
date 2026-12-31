@@ -66,30 +66,66 @@ async def send_sequence(bot, guild_id, channel, year, *, checkpoint=False):
     podium = sorted((r for r in rows if reviews[r["user_id"]]["count"]),
                     key=lambda r: (-reviews[r["user_id"]]["points"], r["name"].casefold(), r["user_id"]))[:3]
     jobs = []
-    if podium:
-        jobs.append(("podium", year_end_card.render_podium, (contest["title"], year, podium, reviews)))
+    review_names = {}
+    for row in rows:
+        if reviews[row["user_id"]]["points"] == 0:
+            continue
+        key = f"review-{row['user_id']}"
+        review_names[key] = row["name"]
+        jobs.append((key, year_end_card.render_review,
+                     (contest["title"], year, row, reviews[row["user_id"]])))
     for offset in range(0, len(rows), 20):
         card = leaderboard_card.LeaderboardCard(
             title=contest["title"], subtitle="Final Standings",
             entries=rows[offset:offset + 20], accent="gold",
             footer=f"{offset + 1}–{min(offset + 20, len(rows))} of {len(rows)} participants · selected contest totals")
         jobs.append((f"standings-{offset // 20 + 1}", leaderboard_card.render, (card,)))
-    for row in rows:
-        if reviews[row["user_id"]]["points"] == 0:
-            continue
-        jobs.append((f"review-{row['user_id']}", year_end_card.render_review,
-                     (contest["title"], year, row, reviews[row["user_id"]])))
+    if podium:
+        jobs.append(("podium", year_end_card.render_podium, (contest["title"], year, podium, reviews)))
+
+    def mark_sent(key):
+        progress["sent"].append(key)
+        if checkpoint:
+            config_store.set_guild_alert(guild_id, "yearly", year_end_progress=progress)
+
     sent = 0
     for key, render, args in jobs:
         if key in progress["sent"]:
             continue
         png = await render(*args)
+        ping_key = f"ping-{key}"
+        if key in review_names and ping_key not in progress["sent"]:
+            member = await _review_member(bot, guild_id, review_names[key])
+            if member is not None:
+                await channel.send(
+                    f"<@{member.id}>",
+                    allowed_mentions=discord.AllowedMentions(
+                        everyone=False, roles=False, users=[member], replied_user=False
+                    ),
+                )
+                # Save independently so a failed card upload won't ping twice on retry.
+                mark_sent(ping_key)
         await channel.send(file=discord.File(io.BytesIO(png), filename=f"{key}.png"))
         sent += 1
-        progress["sent"].append(key)
-        if checkpoint:
-            config_store.set_guild_alert(guild_id, "yearly", year_end_progress=progress)
+        mark_sent(key)
     return sent
+
+
+async def _review_member(bot, guild_id, name):
+    """Resolve a claimed user and confirm live membership before pinging them."""
+    claims = config_store.get_guild_claims(guild_id)
+    uid = next((int(uid) for uid, claimed in claims.items()
+                if leaderboard._normalize_name(claimed) == leaderboard._normalize_name(name)), None)
+    if uid is None:
+        return None
+    guild = bot.get_guild(guild_id)
+    if guild is None:
+        return None
+    try:
+        return await guild.fetch_member(uid)
+    except discord.HTTPException:
+        # Unknown or departed members still get a card, without a ping.
+        return None
 
 
 class YearEnd(commands.Cog):
@@ -97,7 +133,7 @@ class YearEnd(commands.Cog):
         self.bot = bot
         self.running = set()
 
-    @app_commands.command(name="eoytest", description="Post the podium, full standings and year reviews for scoring participants here.")
+    @app_commands.command(name="eoytest", description="Post year reviews, full standings, then the top-three podium here.")
     @app_commands.describe(year="Year to review (defaults to the current UTC year).")
     @app_commands.guild_only()
     @is_admin()

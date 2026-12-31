@@ -40,7 +40,7 @@ reject unauthorized users with an ephemeral message.
 | `/shame [enabled]` | Turns the shame call-out on `/weeklyleaderboard` and `/monthlyleaderboard` on or off for this server (default **on**). Run without `enabled` to see the current setting. |
 | `/alerts on [channel]` / `/alerts off` / `/alerts status` | One switch for all automatic leaderboard posts. See [Scheduled alerts](#scheduled-alerts). |
 | `/log on [channel]` / `/log off` / `/log status` | Live feed of new contest logs to a channel. See [Live log feed](#live-log-feed). |
-| `/eoytest [year]` | Posts the year-end podium, full standings, and reviews for participants with nonzero year points in this channel. Defaults to the current UTC year; does not advance automatic alert markers. |
+| `/eoytest [year]` | Posts year reviews for participants with nonzero year points, full standings, and the top-three podium in this channel. Defaults to the current UTC year; does not advance automatic alert markers. |
 | `/claimfor discordname:<member> tadokuname:<name>` | Links a selected Discord member to a Tadoku username on their behalf. Uses the same current-contest and uniqueness checks as `/claim`; existing claims are never overwritten. |
 | `/autoclaim` | Bulk-links every current-contest participant to the Discord member of the same name. See [Discord ↔ Tadoku matching](#discord--tadoku-matching). |
 
@@ -54,21 +54,21 @@ All boundaries use **UTC**. The scheduler checks on the hour.
 | --- | --- | --- |
 | Weekly | Monday 00:00 | Last-seven-days leaderboard. |
 | Monthly | The 1st, 00:00 | The previous calendar month's leaderboard. |
-| Year-end | January 1, 00:00 | Podium, complete final standings, then one year-in-review card per participant. |
+| Year-end | January 1, 00:00 | Year-in-review cards, complete final standings, then the top-three podium. |
 
 The year-end sequence runs before other due alerts, in this order:
 
-1. A large first-to-third podium with gold, silver, and bronze trim, Discord avatars,
-   names, and points logged during the year that just ended in the selected contest.
-   Equal scores are ordered by display name (then user ID). If fewer than three people
-   logged, only those people appear; with no qualifying logs the podium is omitted.
-2. **All participants** in the selected contest's cumulative leaderboard, including
-   unlinked and departed members, split into readable cards of 20. Scores come directly
-   from that contest's leaderboard; no other contest's points are added.
-3. A personal review for each participant with nonzero points that year:
+1. A personal review for each participant with nonzero points that year:
    characters, pages, comic pages, listening hours, year points, highest-scoring log
    (description and contest points), longest streak of consecutive UTC logging dates,
    most-logged title and its unit totals, and favorite media category plus counts.
+2. **All participants** in the selected contest's cumulative leaderboard, including
+   unlinked and departed members, split into readable cards of 20. Scores come directly
+   from that contest's leaderboard; no other contest's points are added.
+3. A large first-to-third podium with gold, silver, and bronze trim, Discord avatars,
+   names, and points logged during the year that just ended in the selected contest.
+   Equal scores are ordered by display name (then user ID). If fewer than three people
+   logged, only those people appear; with no qualifying logs the podium is omitted.
 
 Reviews and podium scores use only non-deleted logs from the selected contest created
 in the relevant UTC calendar year. Backlog logs count for year-end statistics. They
@@ -83,7 +83,11 @@ placeholder when a link or avatar is unavailable.
 
 `/eoytest [year]` (admin only) posts this exact sequence to the channel where it is run.
 With no year, it previews the current UTC year; use `/eoytest year:2026` after New Year
-to review 2026. It does not change scheduled alert markers. It requires Send Messages
+to review 2026. It does not change scheduled alert markers. Before each review, the bot pings the
+linked Discord member if a live membership lookup confirms they are still in the server.
+This also applies to automatic reviews. Unlinked users, departed members, and failed
+membership lookups get a card without a ping. Successful pings are checkpointed separately
+so retrying a failed card upload does not repeat the ping. It requires Send Messages
 and Attach Files and may post many cards.
 
 The automatic year-end sequence records each successful card and the selected contest

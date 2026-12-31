@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+import discord
 from PIL import Image
 
 from cogs import year_end, alerts, leaderboard
@@ -65,8 +66,8 @@ async def test_sequence_order_all_users_and_preview_leaves_state_unchanged(seque
     channel = SimpleNamespace(send=AsyncMock())
     assert await year_end.send_sequence(fake_bot, 999, channel, 2026) == 25
     names = [c.kwargs["file"].filename for c in channel.send.call_args_list]
-    assert names[:3] == ["podium.png", "standings-1.png", "standings-2.png"]
-    assert names[3:] == [f"review-u{i}.png" for i in range(22)]
+    assert names[-3:] == ["standings-1.png", "standings-2.png", "podium.png"]
+    assert names[:-3] == [f"review-u{i}.png" for i in range(22)]
     assert config_store.get_guild_alert(999, "yearly")["last_period"] is None
     assert "year_end_progress" not in config_store.get_guild_alert(999, "yearly")
 
@@ -77,7 +78,7 @@ async def test_sequence_retries_after_last_success_and_pins_contest(sequence, fa
         await year_end.send_sequence(fake_bot, 999, channel, 2026, checkpoint=True)
     channel.send = AsyncMock()
     assert await year_end.send_sequence(fake_bot, 999, channel, 2026, checkpoint=True) == 24
-    assert channel.send.call_args_list[0].kwargs["file"].filename == "standings-1.png"
+    assert channel.send.call_args_list[0].kwargs["file"].filename == "review-u1.png"
     assert sequence.call_args.args[-1] == "c1"
 
 
@@ -166,7 +167,64 @@ async def test_zero_point_reviews_skipped_but_standings_include_everyone(sequenc
     channel = SimpleNamespace(send=AsyncMock())
     assert await year_end.send_sequence(fake_bot, 999, channel, 2026, checkpoint=checkpoint) == 23
     names = [call.kwargs["file"].filename for call in channel.send.call_args_list]
-    assert names[:3] == ["podium.png", "standings-1.png", "standings-2.png"]
-    assert names[3:] == [f"review-u{i}.png" for i in range(2, 22)]
+    assert names[-3:] == ["standings-1.png", "standings-2.png", "podium.png"]
+    assert names[:-3] == [f"review-u{i}.png" for i in range(2, 22)]
     cards = [call.args[0] for call in year_end.leaderboard_card.render.call_args_list]
     assert [entry["user_id"] for card in cards for entry in card.entries] == [row["user_id"] for row in rows]
+
+
+async def test_linked_member_ping_precedes_review_and_only_allows_that_user(sequence, fake_bot):
+    config_store.set_claim(999, 123, " USER 0 ")
+    member = SimpleNamespace(id=123)
+    guild = SimpleNamespace(fetch_member=AsyncMock(return_value=member))
+    fake_bot.get_guild = lambda _: guild
+    channel = SimpleNamespace(send=AsyncMock())
+    assert await year_end.send_sequence(fake_bot, 999, channel, 2026) == 25
+    calls = channel.send.call_args_list
+    assert calls[0].args == ("<@123>",)
+    mentions = calls[0].kwargs["allowed_mentions"].to_dict()
+    assert mentions == {"parse": [], "users": [123]}
+    assert calls[0].kwargs["allowed_mentions"].replied_user is False
+    assert calls[1].kwargs["file"].filename == "review-u0.png"
+    guild.fetch_member.assert_awaited_once_with(123)
+    assert len(calls) == 26
+
+
+@pytest.mark.parametrize("status", [404, 403, 503])
+async def test_unconfirmed_members_receive_review_without_ping(sequence, fake_bot, status):
+    config_store.set_claim(999, 123, "User 0")
+    response = SimpleNamespace(status=status, reason="lookup failed")
+    error = discord.NotFound(response, "Unknown Member") if status == 404 else discord.HTTPException(response, "unavailable")
+    fake_bot.get_guild = lambda _: SimpleNamespace(fetch_member=AsyncMock(side_effect=error))
+    channel = SimpleNamespace(send=AsyncMock())
+    await year_end.send_sequence(fake_bot, 999, channel, 2026)
+    assert len(channel.send.call_args_list) == 25
+    assert all("file" in call.kwargs for call in channel.send.call_args_list)
+    assert channel.send.call_args_list[0].kwargs["file"].filename == "review-u0.png"
+
+
+async def test_retry_failed_card_does_not_repeat_successful_ping(sequence, fake_bot):
+    config_store.set_claim(999, 123, "User 0")
+    fake_bot.get_guild = lambda _: SimpleNamespace(fetch_member=AsyncMock(return_value=SimpleNamespace(id=123)))
+    channel = SimpleNamespace(send=AsyncMock(side_effect=[None, RuntimeError("upload failed")]))
+    with pytest.raises(RuntimeError):
+        await year_end.send_sequence(fake_bot, 999, channel, 2026, checkpoint=True)
+    progress = config_store.get_guild_alert(999, "yearly")["year_end_progress"]
+    assert progress["sent"] == ["ping-review-u0"]
+    channel.send = AsyncMock()
+    assert await year_end.send_sequence(fake_bot, 999, channel, 2026, checkpoint=True) == 25
+    assert all("file" in call.kwargs for call in channel.send.call_args_list)
+    assert channel.send.call_args_list[0].kwargs["file"].filename == "review-u0.png"
+
+
+async def test_failed_ping_leaves_review_pending(sequence, fake_bot):
+    config_store.set_claim(999, 123, "User 0")
+    fake_bot.get_guild = lambda _: SimpleNamespace(fetch_member=AsyncMock(return_value=SimpleNamespace(id=123)))
+    channel = SimpleNamespace(send=AsyncMock(side_effect=RuntimeError("send failed")))
+    with pytest.raises(RuntimeError):
+        await year_end.send_sequence(fake_bot, 999, channel, 2026, checkpoint=True)
+    assert config_store.get_guild_alert(999, "yearly")["year_end_progress"]["sent"] == []
+    channel.send = AsyncMock()
+    await year_end.send_sequence(fake_bot, 999, channel, 2026, checkpoint=True)
+    assert channel.send.call_args_list[0].args == ("<@123>",)
+    assert channel.send.call_args_list[1].kwargs["file"].filename == "review-u0.png"

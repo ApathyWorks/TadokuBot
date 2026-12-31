@@ -1,7 +1,7 @@
 """UTC hourly scheduler for weekly, monthly and year-end posts.
 
-Daily spotlights are retired. At the year boundary, publish the podium,
-complete selected-contest standings, and personal reviews before other alerts.
+Daily spotlights are retired. At the year boundary, publish personal reviews,
+complete selected-contest standings, and the podium before other alerts.
 Year-end sends checkpoint after each successful card and retry on failure.
 """
 
