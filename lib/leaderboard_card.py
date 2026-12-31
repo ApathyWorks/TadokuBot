@@ -1,35 +1,25 @@
-"""Render a contest leaderboard as a styled PNG "leaderboard card" (Pillow).
+"""Render rankings in the log-card visual style without changing their data.
 
-Shared by the weekly/monthly ranking commands (and their scheduled alerts) and
-the year-end recap. Same dark theme as the profile card: a rounded charcoal panel
-with a left accent stripe -- purple for the rolling/period rankings, gold for the
-year-end final standings. The **top three finishers are drawn larger**, each with
-a medal-coloured rank badge, so the podium reads at a glance; everyone below
-shares a smaller, uniform row. Each entry shows the person's Discord avatar (a
-placeholder disc when they aren't claimed) beside their name. An optional note
-block under the list carries the extra prose the embeds used to (the weekly
-"shame" call-out, the year-end congratulations), and a footer line carries the
-count/window metadata.
-
-Everything is authored in logical pixels, drawn at ``SCALE``x for antialiasing and
-downsampled to ``ZOOM`` times the logical size -- so the card (and its text) come
-out 50% larger than the base design while staying crisp. The CPU-bound render runs
-off the event loop via ``render``. Display names are often Japanese, so the font
-cascade (reused from ``lib.profile_card``) prefers a CJK-capable face.
+Weekly awards, ties, notes and full year-end pagination remain caller-controlled.
 """
 
 import asyncio
 import io
 from dataclasses import dataclass
 from decimal import Decimal
+from datetime import datetime, timezone
 from typing import Optional
 
 from PIL import Image, ImageChops, ImageDraw
 
 from lib.profile_card import (
-    ACCENT, BG, HAIRLINE, INK, INK_SOFT, PANEL_BG,
+    BG,
     _circular_avatar, _font, _oneline, _truncate,
 )
+
+from lib.log_card import INK, MUTED as INK_SOFT, BORDER as HAIRLINE, year_color
+
+PANEL_BG = (23, 33, 46)
 
 # Supersampling factor for antialiasing, and the enlargement of the final image
 # over the logical design (ZOOM=1.5 -> the card renders 50% bigger). SCALE/ZOOM is
@@ -37,18 +27,17 @@ from lib.profile_card import (
 SCALE = 3
 ZOOM = 1.5
 
-WIDTH = 760
+WIDTH = 854
 MARGIN = 40
 
-# Medal fill per top-three rank (gold / silver / bronze) for the rank badge, plus
-# a gold accent stripe for the year-end card.
+# Medal fill per top-three rank (gold / silver / bronze).
 MEDAL = {1: (214, 175, 84), 2: (183, 189, 201), 3: (200, 143, 92)}
 GOLD = (214, 175, 84)
 
 # Row geometry (logical px). The top three get the taller row + bigger type.
-TOP_ROW_H = 58
-ROW_H = 42
-ROW_GAP = 4
+TOP_ROW_H = 74
+ROW_H = 54
+ROW_GAP = 8
 
 # Avatar column: a fixed-width slot (so names stay aligned) holding a larger disc
 # for the podium rows and a smaller one below.
@@ -68,8 +57,8 @@ class LeaderboardCard:
     ``subtitle`` is the scope shown on its own line under the ``title`` (contest
     name) -- e.g. "last 7 days", "June 2026", "Final Standings". ``note_title`` +
     ``note_body`` are an optional call-out block (the weekly shame list, or the
-    year-end congratulations). ``accent`` picks the left-stripe colour: ``"purple"``
-    (period rankings) or ``"gold"`` (year-end final standings).
+    year-end congratulations). The legacy ``accent="gold"`` marks year-end
+    standings. ``theme_year`` selects the shared annual border and accent color.
     """
     title: str
     entries: list[dict]
@@ -80,6 +69,7 @@ class LeaderboardCard:
     accent: str = "purple"
     # None for ordinary rankings. Joint weekly winners share the heading only.
     weekly_titles: list[tuple[str, Decimal]] | None = None
+    theme_year: int | None = None
 
 
 def _wrap(draw: ImageDraw.ImageDraw, text: str, font, max_width: float) -> list[str]:
@@ -101,9 +91,9 @@ def _wrap(draw: ImageDraw.ImageDraw, text: str, font, max_width: float) -> list[
 def _render(card: LeaderboardCard) -> bytes:
     """Compose the leaderboard card and return PNG bytes (runs on a worker thread)."""
     S = SCALE
-    accent = GOLD if card.accent == "gold" else ACCENT
+    accent = year_color(card.theme_year if card.theme_year is not None else datetime.now(timezone.utc).year)
     content_x = MARGIN
-    right = WIDTH - MARGIN
+    right = WIDTH - MARGIN - 14
 
     # Fonts (scaled). Top-three rows use the bigger name/score type.
     title_font = _font(34 * S, bold=True)
@@ -125,13 +115,13 @@ def _render(card: LeaderboardCard) -> bytes:
     # -- layout pass: place every row, then the note box, then the footer, so the
     # canvas height can grow to fit exactly. The header (title, optional scope
     # subtitle, divider) takes more vertical room when a subtitle is shown. --
-    divider_y = MARGIN + (78 if card.subtitle else 40)
-    y = divider_y + 6  # rows start just below the divider
+    divider_y = MARGIN + (106 if card.subtitle else 76)
+    y = divider_y + 36  # rows start just below the divider
     # Keep the winners in their ranked rows so their avatars and totals appear once.
     titles = card.weekly_titles
     winners = sum(e["rank"] == 1 for e in card.entries) if titles is not None else 0
     if winners:
-        y += 30
+        y += 38
     rows = []  # (entry, y0, row_h, is_top)
     for entry in card.entries:
         is_top = entry["rank"] <= 3
@@ -165,17 +155,23 @@ def _render(card: LeaderboardCard) -> bytes:
     draw = ImageDraw.Draw(img)
     outer_box = (0, 0, WIDTH * S - 1, total_h * S - 1)
     outer_radius = 28 * S
-    draw.rounded_rectangle(outer_box, radius=outer_radius, fill=BG)
-    # Accent stripe down the left edge (clipped square-cap fixed by the outer mask).
-    draw.rounded_rectangle((0, 0, 10 * S, total_h * S - 1), radius=10 * S, fill=accent)
-    draw.rectangle((6 * S, 0, 12 * S, total_h * S - 1), fill=accent)
+    for scan_y in range(total_h * S):
+        t = scan_y / (total_h * S)
+        draw.line((0, scan_y, WIDTH*S, scan_y),
+                  fill=(int(22-9*t), int(32-12*t), int(45-15*t)))
+
+    draw.text((content_x*S, (MARGIN-8)*S),
+              "YEAR-END RECAP" if card.accent == "gold" else "LEADERBOARD",
+              font=note_title_font, fill=accent, anchor="lt")
+    draw.text((right*S, (divider_y+12)*S), "POINTS",
+              font=_font(11*S, True), fill=INK_SOFT, anchor="rt")
 
     # Header: the contest name, the scope on its own line beneath it, then a
     # hairline divider under both.
-    draw.text((content_x * S, MARGIN * S), _truncate(draw, _oneline(card.title), title_font,
+    draw.text((content_x * S, (MARGIN + 24) * S), _truncate(draw, _oneline(card.title), title_font,
               (right - content_x) * S), font=title_font, fill=INK, anchor="la")
     if card.subtitle:
-        draw.text((content_x * S, (MARGIN + 46) * S), _truncate(draw, _oneline(card.subtitle),
+        draw.text((content_x * S, (MARGIN + 70) * S), _truncate(draw, _oneline(card.subtitle),
                   subtitle_font, (right - content_x) * S), font=subtitle_font, fill=INK_SOFT, anchor="la")
     draw.line((content_x * S, divider_y * S, right * S, divider_y * S), fill=HAIRLINE, width=S)
 
@@ -183,8 +179,8 @@ def _render(card: LeaderboardCard) -> bytes:
     name_x = content_x + BADGE_W + AV_GAP + AV_COL + AV_GAP
     if winners:
         heading = "LOGGERS OF THE WEEK" if card.entries[0]["is_tie"] else "LOGGER OF THE WEEK"
-        draw.text((content_x * S, (divider_y + 12) * S), heading,
-                  font=note_title_font, fill=GOLD, anchor="la")
+        draw.text((content_x * S, (divider_y + 39) * S), heading,
+                  font=note_title_font, fill=accent, anchor="la")
         if titles:
             draw.text((name_x * S, (titles_y - 28) * S), "TOP TITLES",
                       font=note_title_font, fill=INK_SOFT, anchor="la")
@@ -201,6 +197,11 @@ def _render(card: LeaderboardCard) -> bytes:
         mid = (y0 + row_h / 2) * S
         name_font = top_name_font if is_top else row_name_font
         score_font = top_score_font if is_top else row_score_font
+
+        row_color = MEDAL[entry["rank"]] if is_top else HAIRLINE
+        draw.rounded_rectangle(
+            ((content_x-12)*S, y0*S, (right+14)*S, (y0+row_h)*S),
+            radius=13*S, fill=PANEL_BG, outline=row_color, width=S)
 
         # Rank badge: a medal-coloured disc with the number for the top three,
         # a plain soft "#N" for everyone else.
@@ -225,7 +226,7 @@ def _render(card: LeaderboardCard) -> bytes:
         # Score (right-aligned), with a soft "(tie)" marker to its left when shared.
         score_text = f"{entry['score']:.1f}"
         score_w = draw.textlength(score_text, font=score_font)
-        draw.text((right * S, mid), score_text, font=score_font, fill=INK, anchor="rm")
+        draw.text((right * S, mid), score_text, font=score_font, fill=accent if is_top else INK, anchor="rm")
         score_reserve = score_w
         if entry.get("is_tie"):
             tie_w = draw.textlength("(tie)", font=tie_font)
@@ -259,12 +260,12 @@ def _render(card: LeaderboardCard) -> bytes:
     draw.text((content_x * S, footer_y * S), _truncate(draw, _oneline(card.footer), footer_font,
               (right - content_x) * S), font=footer_font, fill=INK_SOFT, anchor="la")
 
-    # Clip to the rounded silhouette (removes the accent's square caps), then a
+    # Clip to the rounded silhouette, then a
     # crisp border on top, then downsample to ZOOM x the logical size.
     outer_mask = Image.new("L", img.size, 0)
     ImageDraw.Draw(outer_mask).rounded_rectangle(outer_box, radius=outer_radius, fill=255)
     img.putalpha(ImageChops.multiply(img.getchannel("A"), outer_mask))
-    ImageDraw.Draw(img).rounded_rectangle(outer_box, radius=outer_radius, outline=HAIRLINE, width=S)
+    ImageDraw.Draw(img).rounded_rectangle(outer_box, radius=outer_radius, outline=accent, width=2*S)
 
     img = img.resize((round(WIDTH * ZOOM), round(total_h * ZOOM)), Image.LANCZOS)
     buffer = io.BytesIO()

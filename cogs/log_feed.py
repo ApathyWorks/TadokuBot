@@ -453,7 +453,7 @@ class LogFeed(commands.Cog):
         avatar_cache: dict[int, Optional[bytes]] = {}
         render = functools.partial(
             self._message_for, contest=contest, claims=claims, avatar_cache=avatar_cache,
-            stats_cache={}, poster_cache={}, standing_cache={},
+            stats_cache={}, poster_cache={}, standing_cache={}, guild_id=guild_id,
         )
         changed = await self._apply_events(
             guild_id, settings["channel_id"], contest["id"], stream, render
@@ -669,7 +669,8 @@ class LogFeed(commands.Cog):
         avatar_cache: dict[int, Optional[bytes]],
         stats_cache: dict[str, Optional[dict]],
         poster_cache: dict[tuple, Optional[bytes]],
-        standing_cache: dict[str, str],
+        standing_cache: dict[str, Optional[dict]],
+        guild_id: Optional[int] = None,
     ) -> dict:
         """Build the ``send`` kwargs for one log.
 
@@ -687,7 +688,20 @@ class LogFeed(commands.Cog):
             if stats is not None:
                 avatar_bytes = await self._avatar_bytes_for_id(claimer, avatar_cache)
                 poster_bytes = await self._poster_bytes_for(log, poster_cache)
-                subtitle = await self._contest_standing(contest, name, standing_cache)
+                standing = await self._contest_entry(contest, name, standing_cache)
+                subtitle = format_standing(standing, contest) if standing is not None else ""
+                card_date = datetime.now(timezone.utc).date()
+                card_year = card_date.year
+                years = config_store.get_participation_years(
+                    guild_id, log.get("user_id"), card_year - 1,
+                ) if guild_id is not None else []
+                # Do not award the new year while the outgoing board is still
+                # active awaiting its rollover. Reuse the live standing lookup.
+                active_year = config_store.get_contest_year(guild_id) if guild_id is not None else None
+                if (active_year in (None, card_year) and standing is not None
+                        and standing.get("user_id") == log.get("user_id")
+                        and log.get("user_id") and standing.get("score", 0) > 0):
+                    years.append(card_year)
                 try:
                     png = await profile_card.render_card(
                         display_name=name,
@@ -702,6 +716,9 @@ class LogFeed(commands.Cog):
                         title=(log.get("description") or "").strip(),
                         # A cover for the tagged material, drawn on the right (or None).
                         poster_bytes=poster_bytes,
+                        participation_years=tuple(years),
+                        card_year=card_year,
+                        card_date=card_date,
                     )
                     return {"file": discord.File(io.BytesIO(png), filename="log.png")}
                 except Exception:  # noqa: BLE001 -- a render failure must never freeze
@@ -710,17 +727,13 @@ class LogFeed(commands.Cog):
 
         return {"embed": _format_log_embed(log)}
 
-    async def _contest_standing(
-        self, contest: dict, display_name: str, cache: dict[str, str]
-    ) -> str:
-        """Return the card subtitle: the logger's place and score in ``contest``.
+    async def _contest_entry(
+        self, contest: dict, display_name: str, cache: dict[str, Optional[dict]]
+    ) -> Optional[dict]:
+        """Fetch the live standing once for the subtitle and current-year badge.
 
-        Looks ``display_name`` up on the contest's cumulative leaderboard and
-        renders it as e.g. ``"#5 · 320.5 pts in 2026 Round 4"`` (with a "(tie)"
-        marker when the rank is shared). Returns "" when they aren't on the
-        leaderboard yet or tadoku.app can't be reached, so a missing standing just
-        drops the subtitle rather than failing the card. Memoised per display name
-        across a burst via ``cache``.
+        Missing users or API failures yield None. Memoised per display name
+        across a burst, scoped to the selected contest by the caller.
         """
         key = leaderboard._normalize_name(display_name)
         if key in cache:
@@ -732,9 +745,8 @@ class LogFeed(commands.Cog):
         except tadoku.TadokuAPIError:
             _log.warning("Log feed: leaderboard lookup for %r failed", display_name)
             entry = None
-        standing = "" if entry is None else format_standing(entry, contest)
-        cache[key] = standing
-        return standing
+        cache[key] = entry
+        return entry
 
     async def _poster_bytes_for(
         self, log: dict, cache: dict[tuple, Optional[bytes]]

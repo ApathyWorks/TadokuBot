@@ -392,6 +392,76 @@ async def test_poll_card_subtitle_shows_contest_place_and_score():
     assert profile_card.render_card.await_args.kwargs["subtitle"] == "#5 · 320.5 pts in 2026 Round 4"
 
 
+async def test_poll_passes_archived_years_for_logger_in_this_guild(monkeypatch):
+    from datetime import datetime, timezone
+
+    class Clock(datetime):
+        @staticmethod
+        def now(tz):
+            return datetime(2028, 1, 1, tzinfo=timezone.utc)
+
+    monkeypatch.setattr(log_feed, "datetime", Clock)
+    channel = _channel(cid=555)
+    bot = _bot_with_channel(channel)
+    bot.get_user = lambda uid: _user_with_avatar()
+    config_store.set_claim(999, 111, "ruby")
+    config_store.archive_yearly_participants(999, 2026, {"participants": [
+        {"user_id": "u", "user_display_name": "Previous name", "score": 10},
+    ]})
+    config_store.archive_yearly_participants(111, 2027, {"participants": [
+        {"user_id": "u", "score": 10},
+    ]})
+    _feed(_log("2026-07-05T21:00:00Z", user_id="u"))
+    await log_feed.LogFeed(bot)._poll_guild(999)
+    kwargs = profile_card.render_card.await_args.kwargs
+    assert kwargs["participation_years"] == (2026,)
+    assert kwargs["card_year"] == 2028
+
+
+@pytest.mark.parametrize("score, active_year, uid, expected", [
+    (1, 2027, "u", (2026, 2027)),
+    (0, 2027, "u", (2026,)),
+    (-1, 2027, "u", (2026,)),
+    (10, 2026, "u", (2026,)),
+    (10, 2027, "someone-else", (2026,)),
+    (None, 2027, "u", (2026,)),
+])
+async def test_live_year_badge_uses_current_board_positive_score(
+    monkeypatch, score, active_year, uid, expected,
+):
+    from datetime import datetime, timezone
+
+    class Clock(datetime):
+        @staticmethod
+        def now(tz):
+            return datetime(2027, 6, 1, tzinfo=timezone.utc)
+
+    monkeypatch.setattr(log_feed, "datetime", Clock)
+    config_store.initialize_contest_year(999, active_year)
+    # Even an existing current-year archive must not override live eligibility.
+    for year in (2026, 2027):
+        config_store.archive_yearly_participants(999, year, {"participants": [
+            {"user_id": "u", "score": 50},
+        ]})
+    lookup = AsyncMock(return_value={
+        "user_id": uid, "user_display_name": "ruby", "rank": 1, "score": score,
+    })
+    if score is None:
+        lookup.side_effect = tadoku_client.TadokuAPIError("offline")
+    monkeypatch.setattr(leaderboard, "_find_leaderboard_entry", lookup)
+    bot = _bot_with_channel(_channel(cid=555))
+    bot.get_user = lambda uid: _user_with_avatar()
+    cog = log_feed.LogFeed(bot)
+    cache = {}
+    for _ in range(2):
+        await cog._message_for(
+            _log("2027-06-01T00:00:00Z", user_id="u"), CONTEST, {"111": "ruby"},
+            {}, {}, {}, cache, guild_id=999,
+        )
+        assert profile_card.render_card.await_args.kwargs["participation_years"] == expected
+    lookup.assert_awaited_once_with(bot, CONTEST["id"], "ruby")
+
+
 async def test_poll_card_subtitle_blank_when_logger_not_on_leaderboard():
     channel = _channel(cid=555)
     bot = _bot_with_channel(channel)

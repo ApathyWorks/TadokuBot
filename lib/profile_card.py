@@ -1,23 +1,14 @@
-"""Render a claimed logger's log as a styled PNG "profile card" (Pillow).
+"""Render log entries and compact profile stats using the same caller-supplied data.
 
-Styled after VN_Club_Bot's profile card: a light cream panel with a purple
-accent stripe, a circular avatar, the member's lifetime immersion stats
-(characters / pages / listening hours) in a stat row, and a callout for the log
-they just made. When the cog supplies a material cover (``poster_bytes``) it is
-drawn in a column on the right and the card widens to fit; without one the card
-keeps its base size. It is a pure renderer -- the log-feed cog fetches the
-numbers, the avatar bytes and the poster and passes them in, so nothing here
-touches the network.
-
-The card is drawn at 2x and downsampled for antialiasing, and the (CPU-bound)
-render runs in a thread via ``render_card`` so it never blocks the event loop.
-The material title (often Japanese) is drawn in the card's log callout, so the
-font cascade prefers a CJK-capable face (Noto Sans CJK / Yu Gothic / …); without
-one, CJK text falls back to tofu boxes.
+Log entries delegate to ``lib.log_card`` for the editorial layout. Stats-only
+commands retain their compact layout. Shared font, avatar, and drawing helpers
+are also used by the leaderboard and year-end renderers. Rendering stays off
+the event loop and never performs network requests.
 """
 
 import asyncio
 import io
+from datetime import date
 from typing import Optional
 
 from PIL import Image, ImageChops, ImageDraw, ImageFont
@@ -26,7 +17,6 @@ from PIL import Image, ImageChops, ImageDraw, ImageFont
 # then the canvas is downsampled back to logical size for crisp antialiasing.
 SCALE = 2
 WIDTH = 1040
-HEIGHT = 430
 # Height of the log-less "stats card" (the /card command): the layout ends after
 # the stat row, with a bottom margin mirroring the top -- so 160 (stat row top) +
 # 108 (panel height) + 44 (top margin) = 312. Keeps the same header + stat row as
@@ -37,16 +27,6 @@ STATS_ONLY_HEIGHT = 160 + 108 + 44
 # right edge, and the top/bottom breathing room all key off it.
 MARGIN = 40
 
-# When a material poster is supplied it's drawn in a column to the right of the
-# content, widening the card by ``POSTER_PANEL`` (which subtracts the content's
-# own right margin, so the gap before the poster and the margin after it stay
-# even). The left-hand layout keeps its coordinates -- only the canvas grows.
-POSTER_MARGIN = 28   # breathing room above/below/right of the poster
-POSTER_GAP = 32      # gap between the content's right edge and the poster
-POSTER_H = HEIGHT - 2 * POSTER_MARGIN          # poster fills the card height
-POSTER_W = round(POSTER_H * 2 / 3)             # portrait cover, 2:3 aspect
-POSTER_PANEL = POSTER_GAP + POSTER_W + POSTER_MARGIN - MARGIN
-
 # Palette: a dark charcoal ground with near-white ink and a purple accent, so the
 # card reads comfortably (and doesn't glare) in a Discord channel.
 BG = (30, 31, 38)
@@ -54,7 +34,6 @@ INK = (236, 237, 242)
 INK_SOFT = (150, 152, 166)
 HAIRLINE = (56, 58, 68)
 PANEL_BG = (40, 42, 51)
-CALLOUT_BG = (44, 46, 56)
 ACCENT = (150, 128, 226)
 PLACEHOLDER_BG = (58, 60, 72)
 
@@ -151,39 +130,6 @@ def _circular_avatar(avatar_bytes: Optional[bytes], size: int) -> Image.Image:
     return out
 
 
-def _poster_image(poster_bytes: bytes, w: int, h: int, radius: int) -> Optional[Image.Image]:
-    """Return a ``w``x``h`` RGBA poster (cover-cropped, rounded), or ``None``.
-
-    ``None`` when the bytes can't be decoded, so the caller draws the card
-    without a poster rather than failing. ``w``/``h``/``radius`` are in scaled
-    (drawing) pixels.
-    """
-    try:
-        source = Image.open(io.BytesIO(poster_bytes)).convert("RGB")
-    except Exception:  # noqa: BLE001 -- any decode failure -> no poster
-        return None
-
-    # Cover-crop: scale so the image fills the box, then centre-crop the overflow.
-    sw, sh = source.size
-    scale = max(w / sw, h / sh)
-    nw, nh = max(1, round(sw * scale)), max(1, round(sh * scale))
-    source = source.resize((nw, nh), Image.LANCZOS)
-    left, top = (nw - w) // 2, (nh - h) // 2
-    source = source.crop((left, top, left + w, top + h))
-
-    # Rounded-corner mask (oversampled for a smooth edge).
-    over = 4
-    mask = Image.new("L", (w * over, h * over), 0)
-    ImageDraw.Draw(mask).rounded_rectangle(
-        (0, 0, w * over - 1, h * over - 1), radius=radius * over, fill=255
-    )
-    mask = mask.resize((w, h), Image.LANCZOS)
-
-    out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    out.paste(source, (0, 0), mask)
-    return out
-
-
 def _draw_stat(draw: ImageDraw.ImageDraw, box, label: str, value: str) -> None:
     """Draw one stat panel (rounded card with a small label over a big value).
 
@@ -228,8 +174,16 @@ def _render(
     this_log: str,
     title: str,
     poster_bytes: Optional[bytes],
+    participation_years: tuple[int, ...] = (),
+    card_year: Optional[int] = None,
+    card_date: Optional[date] = None,
 ) -> bytes:
-    """Compose the card and return PNG bytes (runs on a worker thread)."""
+    """Compose a log card or the compact stats-only card on a worker thread."""
+    if this_log or title:
+        from lib.log_card import render
+        return render(display_name, subtitle, avatar_bytes, characters, pages,
+                      comic_pages, listening_hours, this_log, title, poster_bytes,
+                      participation_years, card_year, card_date)
     S = SCALE
     # Flatten every user-supplied string to one line: Pillow can't draw/measure
     # text with embedded newlines (which some log titles carry).
@@ -237,19 +191,8 @@ def _render(
     subtitle = _oneline(subtitle)
     this_log = _oneline(this_log)
     title = _oneline(title)
-    # The callout (material title + log line) is drawn only when there's a log to
-    # show; the /card command renders a log-less "stats card" that ends after the
-    # stat row, so the canvas is shorter and no poster column is drawn.
-    show_callout = bool(this_log or title)
-    H = HEIGHT if show_callout else STATS_ONLY_HEIGHT
-    # A decodable poster widens the card by a right-hand column; anything else
-    # (no bytes, or undecodable bytes) renders the original content-only card.
-    poster = (
-        _poster_image(poster_bytes, POSTER_W * S, POSTER_H * S, 14 * S)
-        if poster_bytes and show_callout
-        else None
-    )
-    card_w = WIDTH + (POSTER_PANEL if poster is not None else 0)
+    H = STATS_ONLY_HEIGHT
+    card_w = WIDTH
     img = Image.new("RGBA", (card_w * S, H * S), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
 
@@ -300,54 +243,7 @@ def _render(
         x0 = content_x + i * (panel_w + gap)
         _draw_stat(draw, (x0, row_y, x0 + panel_w, row_y + panel_h), label, value)
 
-    # "This log" callout with its own accent stripe. When there's a material
-    # title it sits on top (quoted) with the log line beneath; otherwise the log
-    # line is centred on its own. Skipped entirely for the log-less stats card.
-    if show_callout:
-        call_y0 = row_y + panel_h + 18 * S
-        call_h = 100 * S
-
-        # Compose the panel on its own layer so the same clip-and-outline
-        # treatment used by the outer card can constrain this accent too.
-        call_w = right - content_x + 1
-        call_layer = Image.new("RGBA", (call_w, call_h + 1), (0, 0, 0, 0))
-        call_draw = ImageDraw.Draw(call_layer)
-        local_box = (0, 0, call_w - 1, call_h)
-        call_draw.rounded_rectangle(local_box, radius=12 * S, fill=CALLOUT_BG)
-        call_draw.rounded_rectangle(
-            (0, 0, 6 * S, call_h), radius=3 * S, fill=ACCENT
-        )
-        _clip_to_rounded_border(
-            call_layer, local_box, radius=12 * S, outline=HAIRLINE, width=S
-        )
-        img.alpha_composite(call_layer, (content_x, call_y0))
-
-        text_x = content_x + 22 * S
-        text_w = right - text_x - 18 * S
-        if title:
-            title_font = _font(30 * S)
-            log_font = _font(24 * S, bold=True)
-            draw.text((text_x, call_y0 + 18 * S), _truncate(draw, f"「{title}」", title_font, text_w),
-                      font=title_font, fill=INK)
-            draw.text((text_x, call_y0 + 58 * S), _truncate(draw, this_log, log_font, text_w),
-                      font=log_font, fill=INK_SOFT)
-        else:
-            log_font = _font(28 * S, bold=True)
-            draw.text((text_x, call_y0 + 36 * S), _truncate(draw, this_log, log_font, text_w),
-                      font=log_font, fill=INK)
-
-    # Material poster in the right-hand column, with a hairline frame.
-    if poster is not None:
-        px0 = (WIDTH - MARGIN + POSTER_GAP) * S
-        py0 = POSTER_MARGIN * S
-        img.paste(poster, (px0, py0), poster)
-        draw.rounded_rectangle(
-            (px0, py0, px0 + POSTER_W * S - 1, py0 + POSTER_H * S - 1),
-            radius=14 * S, outline=HAIRLINE, width=S,
-        )
-
-    # Clip every layer to the outer silhouette and restore its border. The same
-    # reusable treatment also keeps the callout accent inside its own corners.
+    # Clip every layer to the outer silhouette and restore its border.
     _clip_to_rounded_border(
         img, outer_box, radius=outer_radius, outline=HAIRLINE, width=S
     )
@@ -371,16 +267,17 @@ async def render_card(
     this_log: str = "",
     title: str = "",
     poster_bytes: Optional[bytes] = None,
+    participation_years: tuple[int, ...] = (),
+    card_year: Optional[int] = None,
+    card_date: Optional[date] = None,
 ) -> bytes:
     """Render the profile card off the event loop; returns PNG bytes.
 
-    With no ``this_log``/``title`` (the ``/card`` command) the card is a log-less
-    "stats card": header + stat row only, on a shorter canvas with no callout and
-    no poster. Otherwise the full log card is drawn -- and when ``poster_bytes`` is
-    supplied (and decodable) the material's cover is drawn in a column on the right
-    and the card widens accordingly.
+    With no ``this_log``/``title``, return the existing compact stats card.
+    Log entries use the larger editorial layout with an optional cover; both
+    layouts receive the same stats, standing and identity data as before.
     """
     return await asyncio.to_thread(
         _render, display_name, subtitle, avatar_bytes, characters, pages, comic_pages,
-        listening_hours, this_log, title, poster_bytes,
+        listening_hours, this_log, title, poster_bytes, participation_years, card_year, card_date,
     )

@@ -56,7 +56,7 @@ MEDIA_TAGS = [
 ADMIN_COMMANDS = [
     ("/claimfor discordname tadokuname", "Link a Discord member to a Tadoku username on their behalf."),
     ("/eoytest [year]", "Post year reviews, complete standings, then the top-three podium here."),
-    ("/set_contest", "Pick which contest /leaderboard shows."),
+    ("/set_contest [year]", "Pick the current contest or schedule one for a future year."),
     ("/shame", "Toggle the weekly \"logged nothing\" call-out."),
     ("/alerts on|off|status", "Logger of the Week, weekly standings, monthly and year-end posts."),
     ("/log on|off|status", "Live feed of new contest logs to a channel."),

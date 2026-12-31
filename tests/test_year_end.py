@@ -70,6 +70,7 @@ async def test_sequence_order_all_users_and_preview_leaves_state_unchanged(seque
     assert names[:-3] == [f"review-u{i}.png" for i in range(22)]
     assert config_store.get_guild_alert(999, "yearly")["last_period"] is None
     assert "year_end_progress" not in config_store.get_guild_alert(999, "yearly")
+    assert config_store.get_yearly_participants(999, 2026) is None
 
 
 async def test_sequence_retries_after_last_success_and_pins_contest(sequence, fake_bot):

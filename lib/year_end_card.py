@@ -2,8 +2,27 @@
 import asyncio
 import io
 from PIL import Image, ImageDraw
-from lib.profile_card import BG, INK, INK_SOFT, PANEL_BG, _font, _circular_avatar, _oneline, _truncate
-from lib.leaderboard_card import MEDAL, GOLD
+from lib.profile_card import _font, _circular_avatar, _oneline, _truncate
+from lib.log_card import INK, MUTED as INK_SOFT, BORDER, year_color
+from lib.leaderboard_card import MEDAL, PANEL_BG
+
+
+def _canvas(width, height):
+    image = Image.new("RGBA", (width, height))
+    draw = ImageDraw.Draw(image)
+    for y in range(height):
+        t = y / height
+        draw.line((0, y, width, y), fill=(int(22-9*t), int(32-12*t), int(45-15*t)))
+    return image
+
+
+def _finish(image, accent):
+    mask = Image.new("L", image.size, 0)
+    bounds = (0, 0, image.width-1, image.height-1)
+    ImageDraw.Draw(mask).rounded_rectangle(bounds, radius=30, fill=255)
+    image.putalpha(mask)
+    ImageDraw.Draw(image).rounded_rectangle(bounds, radius=30, outline=accent, width=3)
+    return _png(image)
 
 
 def _png(image):
@@ -18,10 +37,12 @@ def _text(draw, xy, value, size=28, color=INK, width=1000, bold=False):
 
 
 def _podium(title, year, rows, reviews):
-    image = Image.new("RGB", (1500, 835), BG)
+    accent = year_color(year)
+    image = _canvas(1500, 835)
     draw = ImageDraw.Draw(image)
-    _text(draw, (60, 40), f"{year} · THE TOP THREE", 52, GOLD, 1380, True)
-    _text(draw, (60, 110), title, 30, INK_SOFT, 1380)
+    _text(draw, (60, 28), f"{year} · THE TOP THREE", 22, accent, 1380, True)
+    _text(draw, (60, 65), "A year worth celebrating.", 46, INK, 1380, True)
+    _text(draw, (60, 130), title, 26, INK_SOFT, 1380)
     for i, row in enumerate(rows):
         x = 45 + i * 480
         color = MEDAL[i + 1]
@@ -34,7 +55,7 @@ def _podium(title, year, rows, reviews):
         points = reviews[row["user_id"]]["points"]
         _text(draw, (x + 25, 645), f"{points:,.1f} pts", 46, color, 415, True)
         _text(draw, (x + 25, 715), f"{reviews[row['user_id']]['count']:,} logs", 26, INK_SOFT, 415)
-    return _png(image)
+    return _finish(image, accent)
 
 
 def _wrap(text, width, font):
@@ -70,20 +91,24 @@ def _review(title, year, row, review):
     font = _font(28)
     wrapped = [(label, _wrap(value, 1000, font)) for label, value in sections]
     height = 540 + sum(62 + 38 * len(lines) for _, lines in wrapped) + 20
-    image = Image.new("RGB", (1120, height), BG)
+    accent = year_color(year)
+    image = _canvas(1120, height)
     draw = ImageDraw.Draw(image)
-    draw.rectangle((0, 0, 10, height), fill=GOLD)
-    _text(draw, (50, 35), f"{year} · YOUR YEAR IN REVIEW", 38, GOLD, 1020, True)
+    _text(draw, (50, 35), f"{year} · YOUR YEAR IN REVIEW", 24, accent, 1020, True)
     avatar = _circular_avatar(row.get("avatar"), 125)
     image.paste(avatar, (50, 110), avatar)
+    draw.ellipse((49, 109, 176, 236), outline=accent, width=3)
     _text(draw, (200, 120), row["name"], 44, INK, 860, True)
     _text(draw, (200, 185), title, 25, INK_SOFT, 860)
-    _text(draw, (50, 270), f"{review['points']:,.1f} POINTS", 40, GOLD, 650, True)
+    _text(draw, (50, 255), "TOTAL POINTS", 16, INK_SOFT, 650, True)
+    _text(draw, (50, 277), f"{review['points']:,.1f}", 48, accent, 650, True)
     _text(draw, (680, 280), f"{review['count']:,} logs · best streak: {review['streak']} days", 22, INK, 390)
     totals = review["totals"]
+    draw.rounded_rectangle((28, 350, 1092, 490), radius=20, fill=PANEL_BG, outline=BORDER)
     for i, key in enumerate(("characters", "pages", "comic pages", "listening hours")):
         x = 50 + i * 260
-        draw.rounded_rectangle((x, 350, x + 245, 480), radius=16, fill=PANEL_BG)
+        if i:
+            draw.line((x-8, 380, x-8, 462), fill=BORDER, width=1)
         _text(draw, (x + 16, 370), key.upper(), 20, INK_SOFT, 215)
         number = f"{totals.get(key, 0):,.2f}".rstrip("0").rstrip(".")
         size = 30
@@ -92,13 +117,14 @@ def _review(title, year, row, review):
         _text(draw, (x + 16, 415), number, size, INK, 215, True)
     y = 530
     for label, lines in wrapped:
-        _text(draw, (50, y), label, 21, GOLD, 1020, True)
+        draw.line((50, y-12, 1070, y-12), fill=BORDER, width=1)
+        _text(draw, (50, y), label, 21, accent, 1020, True)
         y += 40
         for line in lines:
             draw.text((50, y), line, font=font, fill=INK)
             y += 38
         y += 22
-    return _png(image)
+    return _finish(image, accent)
 
 
 async def render_podium(*args):

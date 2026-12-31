@@ -82,7 +82,7 @@ async def send_sequence(bot, guild_id, channel, year, *, checkpoint=False, revie
     for offset in range(0, len(rows), 20):
         card = leaderboard_card.LeaderboardCard(
             title=contest["title"], subtitle="Final Standings",
-            entries=rows[offset:offset + 20], accent="gold",
+            entries=rows[offset:offset + 20], accent="gold", theme_year=year,
             footer=f"{offset + 1}–{min(offset + 20, len(rows))} of {len(rows)} participants · selected contest totals")
         jobs.append((f"standings-{offset // 20 + 1}", leaderboard_card.render, (card,)))
     if podium:

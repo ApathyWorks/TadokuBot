@@ -1,7 +1,7 @@
 """Per-guild "which contest is displayed" setting, persisted as JSON.
 
-This is the *only* local state the bot keeps -- everything else (contest
-details, scores, rankings) is fetched live from tadoku.app on demand. The
+The store includes settings, claims, retry checkpoints, future contest assignments,
+and yearly positive-score participant archives. Live rankings are fetched from Tadoku. The
 store is a single JSON object keyed by Discord guild id (as a string, since
 JSON object keys are always strings):
 
@@ -347,3 +347,82 @@ def remove_claim(guild_id: int, user_id: int) -> str | None:
         data[str(guild_id)] = entry
         _write(data)
     return removed
+
+
+# Yearly contest assignments and immutable participant snapshots.
+def get_scheduled_contests(guild_id: int) -> dict:
+    return (_read().get(str(guild_id)) or {}).get("scheduled_contests", {})
+
+
+def schedule_guild_contest(guild_id: int, year: int, contest_id: str, contest_title: str) -> None:
+    """Save a future assignment without touching the active contest."""
+    data = _read()
+    entry = data.setdefault(str(guild_id), {})
+    entry.setdefault("scheduled_contests", {})[str(year)] = {
+        "contest_id": contest_id, "contest_title": contest_title,
+    }
+    _write(data)
+
+
+def get_contest_year(guild_id: int) -> int | None:
+    return (_read().get(str(guild_id)) or {}).get("contest_year")
+
+
+def initialize_contest_year(guild_id: int, year: int) -> int:
+    """Migrate an existing pin once; never reset its rollover marker on restart."""
+    data = _read()
+    entry = data.setdefault(str(guild_id), {})
+    if "contest_year" not in entry:
+        entry["contest_year"] = year
+        _write(data)
+    return entry["contest_year"]
+
+
+def get_yearly_participants(guild_id: int, year: int) -> dict | None:
+    """Return the archived contest and positive-score participants, or None."""
+    return ((_read().get(str(guild_id)) or {}).get("yearly_participants") or {}).get(str(year))
+
+
+def get_participation_years(guild_id: int, user_id: str, current_year: int) -> list[int]:
+    """Earned year badges, matched by stable Tadoku ID within this guild."""
+    if not user_id:
+        return []
+    archives = (_read().get(str(guild_id)) or {}).get("yearly_participants", {})
+    return sorted(
+        int(year) for year, snapshot in archives.items()
+        if year.isdigit() and 2026 <= int(year) <= current_year
+        and any(person.get("user_id") == user_id and person.get("score", 0) > 0
+                for person in snapshot.get("participants", []))
+    )
+
+
+def archive_yearly_participants(guild_id: int, year: int, snapshot: dict) -> None:
+    """Write once: retries never replace a successfully archived year's roster."""
+    data = _read()
+    archives = data.setdefault(str(guild_id), {}).setdefault("yearly_participants", {})
+    if str(year) not in archives:
+        archives[str(year)] = snapshot
+        _write(data)
+
+
+def guilds_with_contest_pins() -> list[int]:
+    return [int(gid) for gid, entry in _read().items() if entry.get("contest_id")]
+
+
+def activate_scheduled_contest(guild_id: int, year: int) -> None:
+    """Advance the year and activate the latest due assignment in one atomic write."""
+    data = _read()
+    entry = data[str(guild_id)]
+    previous_year = entry["contest_year"]
+    if previous_year >= year:
+        return
+    if str(previous_year) not in entry.get("yearly_participants", {}):
+        raise ValueError("Archive the outgoing contest before advancing its year")
+    scheduled = entry.get("scheduled_contests", {})
+    due = [int(y) for y in scheduled if previous_year < int(y) <= year]
+    if due:
+        entry.update(scheduled[str(max(due))])
+        for target in due:
+            del scheduled[str(target)]
+    entry["contest_year"] = year
+    _write(data)

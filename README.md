@@ -1,8 +1,8 @@
 # TadokuBot
 
 A Discord bot that shows [tadoku.app](https://tadoku.app) contest leaderboards. Read-only: all
-scoring data comes live from tadoku.app's public API, the bot doesn't keep its own copy of any
-logs or scores.
+live scoring data comes from tadoku.app’s API. The bot does not modify Tadoku data
+and keeps only a yearly snapshot of positive-score contest participants, alongside its settings.
 
 ## Commands
 
@@ -36,7 +36,7 @@ reject unauthorized users with an ephemeral message.
 
 | Command | Description |
 | --- | --- |
-| `/set_contest contest:<search>` | Picks which contest `/leaderboard` shows for this server, with autocomplete search over tadoku.app's contest list. |
+| `/set_contest contest:<search> [year]` | Picks the current contest, or schedules a future year’s contest without changing the active one. Includes contest-name autocomplete. |
 | `/shame [enabled]` | Turns the shame call-out on `/weeklyleaderboard` and `/monthlyleaderboard` on or off for this server (default **on**). Run without `enabled` to see the current setting. |
 | `/alerts on [channel]` / `/alerts off` / `/alerts status` | One switch for all automatic leaderboard posts. See [Scheduled alerts](#scheduled-alerts). |
 | `/log on [channel]` / `/log off` / `/log status` | Live feed of new contest logs to a channel. See [Live log feed](#live-log-feed). |
@@ -109,15 +109,55 @@ and Attach Files and may post many cards.
 The automatic year-end sequence records each successful card and the selected contest
 so a failure resumes on a later hourly tick, including after a restart. A crash between
 Discord accepting a message and saving its checkpoint can still duplicate that card.
-Data is fetched again on retry; it is not an immutable archive. Scan limits raise an
-error instead of publishing partial totals. Nothing automatically changes a pinned
-contest to the next year's board.
+Card data is fetched again on retry; the participant archive described below is saved
+once. Scan limits raise an error instead of publishing partial totals.
 
 Weekly/monthly rankings exclude `backlog` tags (case-insensitive) and confirmed departed
 linked members, and retain the optional inactivity callout. `/alerts off` disables
 scheduled posts; `/alerts status` reports the channel. A newly enabled alert starts at
 its next period boundary. Empty results produce no card. Tadoku failures retry on a
 later tick; weekly/monthly Discord send failures retain the existing skip behavior.
+
+## Annual participant archives and contest scheduling
+
+Use `/set_contest contest:<next board> year:2027` during 2026 to schedule the next
+contest. It saves a separate future assignment; the active 2026 contest, claims,
+channels, and other settings remain intact. Omitting `year` or passing the current
+UTC year changes the active contest immediately. Past years cannot be reassigned.
+Running the command again for the same future year replaces only that assignment.
+`/current_contest` shows the active contest and the scheduled years.
+
+On the first hourly check after the UTC New Year boundary, the bot:
+
+1. Reads **all** pages of the outgoing selected contest's cumulative leaderboard.
+2. Archives everyone with a score **strictly greater than zero**, including unlinked
+   users and departed members. Each entry contains their Tadoku user ID, display name,
+   and contest score. Backlog points count. These are the selected contest's cumulative
+   points, not cross-contest totals or the calendar-year review's log tally.
+3. Finishes enabled year-end, weekly, and monthly recaps using the outgoing contest.
+4. Activates the contest scheduled for the new year, if any. With no scheduled
+   replacement, the same contest remains selected and tracking advances to the new year.
+
+Archives live per server in `data/config.json` under
+`yearly_participants["2026"].participants`, then `"2027"`, and so on. The enclosing
+record stores the contest ID/title and capture time. A successful archive, including
+an empty list, is never overwritten by a retry. Archiving and scheduled activation
+also run when alerts are off. `/eoytest` neither archives users nor switches contests.
+
+API failures leave the archive and activation pending. Missing channels or failed
+recaps keep the outgoing contest active until a later successful hourly check;
+completed cards and pings retain their existing retry checkpoints. A pending rollover
+also prevents `/set_contest` from manually replacing the active contest before it is
+archived and its recaps finish. Setting future assignments is still allowed.
+
+Deploy before rollover to establish the outgoing year. Existing pins inherit their
+last yearly-alert year when available; otherwise their first hourly check establishes
+the current UTC year. After downtime, the archive records the outgoing board's live
+scores when recovered; it cannot reconstruct an exact historical midnight snapshot.
+If multiple scheduled years passed while offline, the latest due assignment activates;
+unobserved intermediate years are not given invented archives. On a server with no
+pinned contest, scheduling a future year first pins the current official contest so
+that its outgoing board remains identifiable at midnight.
 
 ## Live log feed
 
@@ -139,6 +179,32 @@ instead posts as a rendered **profile card image** (dark-themed): their Discord 
 just made. Those totals are summed live from tadoku.app's per-user log history (from 2026 onward,
 across every contest), so they reflect the member's real numbers — no local tally is kept. Unlinked
 loggers get the plain embed card.
+
+The log card uses a midnight palette and an automatic UTC calendar-year accent,
+a large two-line material title, prominent points earned, a framed full cover, and a
+four-column strip of totals. Its data and scoring are unchanged. Missing covers use
+the full title width; missing avatars show the logger’s initial. Stats-only commands
+keep their compact layout.
+
+Earned participation badges appear beneath the totals in ascending year order,
+starting at 2026. Previous years come from this guild's saved positive-score
+year-end rosters, matched by Tadoku user ID. The current year's badge appears
+when the user's live score in that year's selected contest is greater than zero.
+It is withheld while the outgoing year's rollover is pending or the live score
+cannot be verified. Missing years are omitted, and long histories wrap onto extra
+rows. Both the card accent and year badges share a repeating ten-color cycle:
+2026 purple, 2027 green, then blue, amber, rose, cyan, peach, lime, orchid, and
+periwinkle. The card accent advances each January 1 UTC for all activity types;
+each earned badge keeps its year's color. The outer border also uses the annual
+accent, and the upper-right pill displays the rendering date in UTC (the reset
+timezone).
+
+Weekly, monthly, and year-end ranking images share this midnight style, annual
+accent border, and rounded rows with gold/silver/bronze trim for top-three ranks.
+Closed-period recaps use the color for the year their reporting window ended in;
+year-end standings, podiums, and personal reviews use the year being celebrated.
+Ranking calculations, ties, weekly awards, notes, pagination, and delivery rules
+are unchanged by the visual theme.
 
 The card is drawn with Pillow, including the material title (often Japanese) — the Docker image
 installs `fonts-dejavu-core` and `fonts-noto-cjk` so both Latin and CJK render (a built-in font is
@@ -269,7 +335,8 @@ No credentials or session cookies should be copied into diagnostic output.
 `data/config.json` stores a per-server mapping of settings: which
 contest `/leaderboard` should display, whether the shame call-out is on, each server's alert
 settings (enabled, target channel, and the last period posted for each of the weekly/monthly/yearly
-alerts), the log-feed settings, and the Discord-member ↔ Tadoku-username claims. Contest data
+alerts), the log-feed settings, the Discord-member ↔ Tadoku-username claims, future contest assignments,
+and yearly participant archives. Contest data
 (contest details, scores, rankings) is fetched live from
 `https://tadoku.app/api/internal/immersion/`.
 

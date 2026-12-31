@@ -8,6 +8,7 @@ configured-vs-fallback replies.
 """
 
 from unittest.mock import AsyncMock
+from datetime import datetime, timezone
 
 import pytest
 
@@ -88,7 +89,7 @@ async def test_set_contest_stores_the_chosen_contest_and_confirms(fake_bot):
     await cog.set_contest.callback(cog, interaction, "c1")
 
     interaction.response.defer.assert_awaited_once_with(ephemeral=True)
-    assert config_store.get_guild_contest(999) == {"contest_id": "c1", "contest_title": "2026 Round 4"}
+    assert config_store.get_guild_contest(999) == {"contest_id": "c1", "contest_title": "2026 Round 4", "contest_year": datetime.now(timezone.utc).year}
     args, kwargs = interaction.followup.send.await_args
     assert "2026 Round 4" in args[0]
 

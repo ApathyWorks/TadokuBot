@@ -7,6 +7,8 @@ taller than the rest (the whole point of the card).
 """
 
 import io
+from copy import deepcopy
+from decimal import Decimal
 
 from PIL import Image
 
@@ -91,3 +93,25 @@ def test_renders_with_ties_and_cjk_names_without_error():
         footer="2 participants", accent="gold")
     w, h = _dims(card)
     assert w == round(leaderboard_card.WIDTH * leaderboard_card.ZOOM) and h > 0
+
+
+def test_styled_full_page_and_tied_weekly_award_preserve_input():
+    entries = _entries(20)
+    entries[0]["is_tie"] = entries[1]["is_tie"] = True
+    entries[1]["rank"] = 1
+    entries[1]["score"] = entries[0]["score"]
+    card = leaderboard_card.LeaderboardCard(
+        title="日本語のコンテスト", entries=entries, footer="1–20 of 45 participants",
+        subtitle="Final Standings", theme_year=2026, accent="gold",
+        weekly_titles=[],
+    )
+    before = deepcopy(card)
+    image = Image.open(io.BytesIO(leaderboard_card._render(card)))
+    assert card == before
+    assert image.getpixel((0, 0))[3] == 0
+    from lib.log_card import year_color
+    # Lanczos resampling can shift edge colors by a few levels.
+    border = image.getpixel((image.width // 2, 1))[:3]
+    assert all(abs(actual - expected) <= 4 for actual, expected in zip(border, year_color(2026)))
+    card.weekly_titles = [("長い日本語タイトル" * 20, Decimal("123.4"))]
+    assert _dims(card)[1] > image.height

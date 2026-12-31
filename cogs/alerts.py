@@ -17,6 +17,7 @@ from discord.ext import commands, tasks
 import cogs.leaderboard as leaderboard
 from cogs.year_end import send_sequence
 import lib.config_store as config_store
+from lib import contest_rollover
 import lib.leaderboard_card as leaderboard_card
 import lib.tadoku_client as tadoku
 from lib.permissions import is_admin
@@ -113,12 +114,29 @@ class Alerts(commands.Cog):
         ``now``. Each guild/kind is independent; one failing never blocks the
         others.
         """
-        for guild_id in config_store.guilds_with_alerts():
+        now = now.astimezone(timezone.utc)
+        guild_ids = set(config_store.guilds_with_alerts()) | set(config_store.guilds_with_contest_pins())
+        for guild_id in sorted(guild_ids):
+            try:
+                rollover_pending = await contest_rollover.prepare(self.bot, guild_id, now)
+            except Exception:
+                _log.exception("Contest archive failed for guild %s; retaining outgoing contest", guild_id)
+                continue
+            complete = True
             for kind in ("yearly", "weekly", "monthly"):
                 try:
                     await self._maybe_post(guild_id, kind, now)
-                except Exception:  # noqa: BLE001 -- one bad guild mustn't stop the rest
+                    settings = config_store.get_guild_alert(guild_id, kind)
+                    if settings["enabled"] and settings["last_period"] != _period_key(kind, now):
+                        complete = False
+                except Exception:  # one bad guild mustn't stop the rest
+                    complete = False
                     _log.exception("Wrap-up (%s) failed for guild %s", kind, guild_id)
+            if rollover_pending and complete:
+                try:
+                    config_store.activate_scheduled_contest(guild_id, now.year)
+                except Exception:
+                    _log.exception("Contest activation failed for guild %s; will retry", guild_id)
 
     async def _maybe_post(self, guild_id: int, kind: str, now: datetime) -> None:
         """Post the ``kind`` wrap-up for one guild if it's due, then mark it done.

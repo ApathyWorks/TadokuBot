@@ -575,6 +575,7 @@ async def build_period_leaderboard_card(
         note_title=note_title,
         note_body=note_body,
         weekly_titles=weekly_titles,
+        theme_year=((until - timedelta(microseconds=1)) if until else datetime.now(timezone.utc)).year,
     )
     return contest, card
 

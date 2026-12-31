@@ -12,6 +12,7 @@ looked up live from tadoku.app.
 """
 
 from typing import Optional
+from datetime import datetime, timezone
 
 import discord
 from discord import app_commands
@@ -61,15 +62,21 @@ class Admin(commands.Cog):
 
     @app_commands.command(
         name="set_contest",
-        description="Set which tadoku.app contest this server's /leaderboard shows.",
+        description="Set the current Tadoku contest or schedule one for a future year.",
     )
-    @app_commands.describe(contest="Start typing a contest name to search.")
+    @app_commands.describe(
+        contest="Start typing a contest name to search.",
+        year="Year to use this contest. A future year schedules it without changing the current contest.",
+    )
     @app_commands.autocomplete(contest=_contest_autocomplete)
     # Only meaningful in a server (the pin is per-guild), never in DMs.
     @app_commands.guild_only()
     # Manage Server, or a role named in ADMIN_ROLES, may repin.
     @is_admin()
-    async def set_contest(self, interaction: discord.Interaction, contest: str):
+    async def set_contest(
+        self, interaction: discord.Interaction, contest: str,
+        year: app_commands.Range[int, 2000, 9998] | None = None,
+    ):
         """Pin this server's leaderboard to the chosen contest id.
 
         ``contest`` is a contest id (supplied by the autocomplete above). We
@@ -89,8 +96,45 @@ class Admin(commands.Cog):
             )
             return
 
+        current_year = datetime.now(timezone.utc).year
+        target_year = current_year if year is None else year
+        if target_year < current_year:
+            await interaction.followup.send("Choose the current year or a future year; past years cannot be reassigned.")
+            return
+        active_year = config_store.get_contest_year(interaction.guild_id)
+        if active_year is None and config_store.get_guild_contest(interaction.guild_id):
+            period = config_store.get_guild_alert(interaction.guild_id, "yearly")["last_period"]
+            active_year = config_store.initialize_contest_year(
+                interaction.guild_id, min(current_year, period[0]) if period else current_year,
+            )
+        if target_year == current_year and active_year is not None and active_year < current_year:
+            await interaction.followup.send(
+                "The previous year's rollover is still pending. Let it finish before replacing the active contest."
+            )
+            return
+        if target_year > current_year:
+            # Establish the outgoing year now, including for existing legacy pins.
+            # An unpinned server needs a stable outgoing contest across midnight.
+            if config_store.get_guild_contest(interaction.guild_id) is None:
+                try:
+                    outgoing = await tadoku.get_latest_official_contest(self.bot.session)
+                except tadoku.TadokuAPIError:
+                    await interaction.followup.send("Couldn't resolve the current contest; please try again.")
+                    return
+                config_store.set_guild_contest(interaction.guild_id, outgoing["id"], outgoing["title"])
+            config_store.initialize_contest_year(interaction.guild_id, current_year)
+            config_store.schedule_guild_contest(
+                interaction.guild_id, target_year, contest_detail["id"], contest_detail["title"],
+            )
+            await interaction.followup.send(
+                f"✅ Scheduled **{contest_detail['title']}** for **{target_year}**. "
+                "The current contest stays active until the UTC year rollover and its recap finish."
+            )
+            return
+
         # Persist the pin, storing the canonical title for later display.
         config_store.set_guild_contest(interaction.guild_id, contest_detail["id"], contest_detail["title"])
+        config_store.initialize_contest_year(interaction.guild_id, current_year)
         await interaction.followup.send(
             f"✅ This server's `/leaderboard` now shows **{contest_detail['title']}**."
         )
@@ -107,12 +151,17 @@ class Admin(commands.Cog):
         cluttering the channel.
         """
         configured = config_store.get_guild_contest(interaction.guild_id)
+        scheduled = config_store.get_scheduled_contests(interaction.guild_id)
+        schedule_text = "".join(
+            f"\nScheduled for {year}: **{entry['contest_title']}**."
+            for year, entry in sorted(scheduled.items())
+        )
         if configured:
             # A contest is pinned -- name it (title comes straight from the store,
             # no API call needed).
             await interaction.response.send_message(
                 f"This server's `/leaderboard` is set to **{configured['contest_title']}**. "
-                f"Use `/set_contest` to change it.",
+                f"Use `/set_contest` to change it.{schedule_text}",
                 ephemeral=True,
             )
         else:
