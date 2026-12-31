@@ -56,6 +56,12 @@ All boundaries use **UTC**. The scheduler checks on the hour.
 | Monthly | The 1st, 00:00 | The previous calendar month's leaderboard. |
 | Year-end | January 1, 00:00 | Year-in-review cards, complete final standings, then the top-three podium. |
 
+Automatic year-end reviews and their pings go to the log channel configured with
+`/log on channel:#channel`; final standings and the podium go to the alerts channel.
+The saved log channel is used even if live log polling is currently disabled.
+If no log channel is configured or a channel cannot be reached, the year-end sequence
+stays pending for a later hourly retry rather than sending reviews to the alerts channel.
+
 The year-end sequence runs before other due alerts, in this order:
 
 1. A personal review for each participant with nonzero points that year:
@@ -81,7 +87,8 @@ a log with multiple matching tags counts in each category, and tied favorites ar
 Unknown media tags are omitted from this breakdown. Avatars use `/claim` links, with a
 placeholder when a link or avatar is unavailable.
 
-`/eoytest [year]` (admin only) posts this exact sequence to the channel where it is run.
+`/eoytest [year]` (admin only) posts this entire sequence, including pings, to the
+channel where it is run, regardless of the configured log and alerts channels.
 With no year, it previews the current UTC year; use `/eoytest year:2026` after New Year
 to review 2026. It does not change scheduled alert markers. Before each review, the bot pings the
 linked Discord member if a live membership lookup confirms they are still in the server.

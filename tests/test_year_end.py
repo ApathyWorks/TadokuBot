@@ -92,6 +92,7 @@ async def test_scheduler_runs_year_end_first_and_marks_only_success(monkeypatch,
     channel = SimpleNamespace(send=AsyncMock())
     fake_bot.get_channel = lambda _: channel
     config_store.set_guild_alert(999, "yearly", enabled=True, channel_id=5, last_period=[2026])
+    config_store.set_guild_logfeed(999, channel_id=6)
     send = AsyncMock(side_effect=RuntimeError("failure"))
     monkeypatch.setattr(alerts, "send_sequence", send)
     cog = alerts.Alerts(fake_bot)
@@ -147,6 +148,8 @@ async def test_scan_limit_refuses_partial_review(monkeypatch, fake_bot):
 
 
 async def test_admin_preview_uses_current_year_and_channel(sequence, fake_bot):
+    config_store.set_guild_logfeed(999, channel_id=456)
+    config_store.set_guild_alert(999, "yearly", channel_id=789)
     interaction = make_interaction(guild_id=999)
     interaction.guild = SimpleNamespace(me=object())
     interaction.channel = SimpleNamespace(send=AsyncMock(), permissions_for=lambda _: SimpleNamespace(send_messages=True, attach_files=True))
@@ -228,3 +231,43 @@ async def test_failed_ping_leaves_review_pending(sequence, fake_bot):
     await year_end.send_sequence(fake_bot, 999, channel, 2026, checkpoint=True)
     assert channel.send.call_args_list[0].args == ("<@123>",)
     assert channel.send.call_args_list[1].kwargs["file"].filename == "review-u0.png"
+
+
+async def test_automatic_sequence_routes_reviews_and_pings_to_log_channel(sequence, fake_bot):
+    config_store.set_claim(999, 123, "User 0")
+    fake_bot.get_guild = lambda _: SimpleNamespace(fetch_member=AsyncMock(return_value=SimpleNamespace(id=123)))
+    log_channel = SimpleNamespace(send=AsyncMock())
+    alert_channel = SimpleNamespace(send=AsyncMock())
+    assert await year_end.send_sequence(fake_bot, 999, alert_channel, 2026,
+                                       checkpoint=True, review_channel=log_channel) == 25
+    assert log_channel.send.call_args_list[0].args == ("<@123>",)
+    assert [c.kwargs["file"].filename for c in log_channel.send.call_args_list[1:]] == [f"review-u{i}.png" for i in range(22)]
+    assert [c.kwargs["file"].filename for c in alert_channel.send.call_args_list] == ["standings-1.png", "standings-2.png", "podium.png"]
+
+
+async def test_scheduler_resolves_log_channel_even_when_polling_disabled(monkeypatch, fake_bot):
+    alert_channel = SimpleNamespace(send=AsyncMock())
+    log_channel = SimpleNamespace(send=AsyncMock())
+    fake_bot.get_channel = lambda cid: alert_channel if cid == 5 else None
+    fake_bot.fetch_channel = AsyncMock(return_value=log_channel)
+    config_store.set_guild_alert(999, "yearly", enabled=True, channel_id=5, last_period=[2026])
+    config_store.set_guild_logfeed(999, enabled=False, channel_id=6)
+    send = AsyncMock()
+    monkeypatch.setattr(alerts, "send_sequence", send)
+    await alerts.Alerts(fake_bot)._maybe_post(999, "yearly", datetime(2027, 1, 1, tzinfo=timezone.utc))
+    fake_bot.fetch_channel.assert_awaited_once_with(6)
+    send.assert_awaited_once_with(fake_bot, 999, alert_channel, 2026, checkpoint=True, review_channel=log_channel)
+
+
+@pytest.mark.parametrize("configured", [False, True])
+async def test_missing_or_unreachable_log_channel_keeps_year_end_pending(monkeypatch, fake_bot, configured):
+    fake_bot.get_channel = lambda cid: SimpleNamespace(send=AsyncMock()) if cid == 5 else None
+    fake_bot.fetch_channel = AsyncMock(side_effect=discord.NotFound(SimpleNamespace(status=404, reason="missing"), "missing"))
+    config_store.set_guild_alert(999, "yearly", enabled=True, channel_id=5, last_period=[2026])
+    if configured:
+        config_store.set_guild_logfeed(999, channel_id=6)
+    send = AsyncMock()
+    monkeypatch.setattr(alerts, "send_sequence", send)
+    await alerts.Alerts(fake_bot)._run_due_alerts(datetime(2027, 1, 1, tzinfo=timezone.utc))
+    send.assert_not_awaited()
+    assert config_store.get_guild_alert(999, "yearly")["last_period"] == [2026]

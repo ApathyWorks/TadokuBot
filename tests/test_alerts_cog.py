@@ -308,12 +308,13 @@ async def test_maybe_post_yearly_posts_final_standings(monkeypatch):
     yearend = AsyncMock()
     monkeypatch.setattr(alerts_cog, "send_sequence", yearend)
     config_store.set_guild_alert(999, "yearly", enabled=True, channel_id=555, last_period=[2025])
+    config_store.set_guild_logfeed(999, channel_id=555)
     cog = alerts_cog.Alerts(bot)
     now = datetime(2026, 1, 1, 0, 15, tzinfo=timezone.utc)
 
     await cog._maybe_post(999, "yearly", now)
 
-    yearend.assert_awaited_once_with(bot, 999, channel, 2025, checkpoint=True)
+    yearend.assert_awaited_once_with(bot, 999, channel, 2025, checkpoint=True, review_channel=channel)
     assert config_store.get_guild_alert(999, "yearly")["last_period"] == [2026]
 
 

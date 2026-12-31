@@ -52,7 +52,12 @@ async def collect(bot, guild_id, year, contest_id=None):
     return contest, rows, reviews
 
 
-async def send_sequence(bot, guild_id, channel, year, *, checkpoint=False):
+async def send_sequence(bot, guild_id, channel, year, *, checkpoint=False, review_channel=None):
+    """Send reviews to their channel, then standings/podium to the main channel.
+
+    Without a separate review channel (the admin preview), everything stays here.
+    """
+    review_channel = channel if review_channel is None else review_channel
     settings = config_store.get_guild_alert(guild_id, "yearly")
     progress = settings.get("year_end_progress") or {}
     if not checkpoint or progress.get("year") != year:
@@ -92,12 +97,13 @@ async def send_sequence(bot, guild_id, channel, year, *, checkpoint=False):
     for key, render, args in jobs:
         if key in progress["sent"]:
             continue
+        target = review_channel if key in review_names else channel
         png = await render(*args)
         ping_key = f"ping-{key}"
         if key in review_names and ping_key not in progress["sent"]:
             member = await _review_member(bot, guild_id, review_names[key])
             if member is not None:
-                await channel.send(
+                await target.send(
                     f"<@{member.id}>",
                     allowed_mentions=discord.AllowedMentions(
                         everyone=False, roles=False, users=[member], replied_user=False
@@ -105,7 +111,7 @@ async def send_sequence(bot, guild_id, channel, year, *, checkpoint=False):
                 )
                 # Save independently so a failed card upload won't ping twice on retry.
                 mark_sent(ping_key)
-        await channel.send(file=discord.File(io.BytesIO(png), filename=f"{key}.png"))
+        await target.send(file=discord.File(io.BytesIO(png), filename=f"{key}.png"))
         sent += 1
         mark_sent(key)
     return sent

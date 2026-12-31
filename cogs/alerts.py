@@ -152,7 +152,17 @@ class Alerts(commands.Cog):
             channel = self.bot.get_channel(settings["channel_id"])
             if channel is None:
                 channel = await self.bot.fetch_channel(settings["channel_id"])
-            await send_sequence(self.bot, guild_id, channel, now.year - 1, checkpoint=True)
+            log_channel_id = config_store.get_guild_logfeed(guild_id)["channel_id"]
+            if log_channel_id is None:
+                _log.warning("Year-end for guild %s: configure a log channel before posting reviews", guild_id)
+                return
+            review_channel = self.bot.get_channel(log_channel_id)
+            if review_channel is None:
+                review_channel = await self.bot.fetch_channel(log_channel_id)
+            await send_sequence(
+                self.bot, guild_id, channel, now.year - 1,
+                checkpoint=True, review_channel=review_channel,
+            )
             config_store.set_guild_alert(guild_id, kind, last_period=period)
             return
 
