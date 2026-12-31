@@ -150,7 +150,8 @@ async def test_alerts_on_enables_all_kinds_in_one_channel(fake_bot):
     await cog.alerts_on.callback(cog, interaction, channel=None)
 
     now = datetime.now(timezone.utc)
-    for kind in config_store.ALERT_KINDS:
+    assert config_store.get_guild_alert(999, "daily")["enabled"] is False
+    for kind in ("weekly", "monthly", "yearly"):
         settings = config_store.get_guild_alert(999, kind)
         assert settings["enabled"] is True
         assert settings["channel_id"] == 555
@@ -304,17 +305,15 @@ async def test_maybe_post_monthly_posts_previous_month(patched_card):
 async def test_maybe_post_yearly_posts_final_standings(monkeypatch):
     channel = _fake_channel(cid=555)
     bot = _bot_with_channel(channel)
-    # Yearly uses the cumulative-standings builder, not the period one.
-    yearend = AsyncMock(return_value=(CONTEST, CARD))
-    monkeypatch.setattr(leaderboard_cog, "build_yearend_card", yearend)
+    yearend = AsyncMock()
+    monkeypatch.setattr(alerts_cog, "send_sequence", yearend)
     config_store.set_guild_alert(999, "yearly", enabled=True, channel_id=555, last_period=[2025])
     cog = alerts_cog.Alerts(bot)
     now = datetime(2026, 1, 1, 0, 15, tzinfo=timezone.utc)
 
     await cog._maybe_post(999, "yearly", now)
 
-    channel.send.assert_awaited_once()
-    yearend.assert_awaited_once_with(bot, 999)
+    yearend.assert_awaited_once_with(bot, 999, channel, 2025, checkpoint=True)
     assert config_store.get_guild_alert(999, "yearly")["last_period"] == [2026]
 
 
@@ -442,99 +441,26 @@ def patched_daily(monkeypatch):
     return builder
 
 
-async def test_maybe_post_daily_posts_yesterdays_top_logger_card(patched_daily, patched_card):
+@pytest.mark.parametrize("previous", [None, [2026, 9, 13], [2026, 9, 14]])
+async def test_retired_daily_alert_never_posts_or_advances(patched_daily, previous):
     channel = _fake_channel(cid=555)
     bot = _bot_with_channel(channel)
-    config_store.set_guild_alert(999, "daily", enabled=True, channel_id=555, last_period=[2026, 9, 13])
-    cog = alerts_cog.Alerts(bot)
-    now = datetime(2026, 9, 14, 0, 0, 5, tzinfo=timezone.utc)
-
-    await cog._maybe_post(999, "daily", now)
-
-    patched_daily.assert_awaited_once_with(bot, 999, day_start=datetime(2026, 9, 13, tzinfo=timezone.utc))
-    patched_card.assert_not_awaited()
-    # Rendered with the daily card renderer, not the leaderboard one.
-    daily_card.render.assert_awaited_once()
-    leaderboard_card.render.assert_not_awaited()
-    sent = channel.send.await_args.kwargs["file"]
-    assert sent.filename == "top-logger.png"
-    assert config_store.get_guild_alert(999, "daily")["last_period"] == [2026, 9, 14]
-
-
-async def test_maybe_post_daily_skips_a_day_already_posted(patched_daily):
-    channel = _fake_channel(cid=555)
-    bot = _bot_with_channel(channel)
-    config_store.set_guild_alert(999, "daily", enabled=True, channel_id=555, last_period=[2026, 9, 14])
-    cog = alerts_cog.Alerts(bot)
-
-    await cog._maybe_post(999, "daily", datetime(2026, 9, 14, 13, tzinfo=timezone.utc))
-
+    config_store.set_guild_alert(999, "daily", enabled=True, channel_id=555, last_period=previous)
+    await alerts_cog.Alerts(bot)._maybe_post(999, "daily", datetime(2026, 9, 14, tzinfo=timezone.utc))
     patched_daily.assert_not_awaited()
     channel.send.assert_not_awaited()
+    assert config_store.get_guild_alert(999, "daily")["last_period"] == previous
 
 
-async def test_maybe_post_daily_marks_done_when_nobody_logged(monkeypatch):
-    monkeypatch.setattr(leaderboard_cog, "build_daily_top_card", AsyncMock(return_value=(CONTEST, None)))
-    channel = _fake_channel(cid=555)
-    bot = _bot_with_channel(channel)
-    config_store.set_guild_alert(999, "daily", enabled=True, channel_id=555, last_period=[2026, 9, 13])
-    cog = alerts_cog.Alerts(bot)
-
-    await cog._maybe_post(999, "daily", datetime(2026, 9, 14, tzinfo=timezone.utc))
-
-    channel.send.assert_not_awaited()
-    assert config_store.get_guild_alert(999, "daily")["last_period"] == [2026, 9, 14]
-
-
-async def test_maybe_post_daily_retries_after_an_api_error(monkeypatch):
-    monkeypatch.setattr(
-        leaderboard_cog, "build_daily_top_card",
-        AsyncMock(side_effect=tadoku_client.TadokuAPIError("boom")),
-    )
-    channel = _fake_channel(cid=555)
-    bot = _bot_with_channel(channel)
-    config_store.set_guild_alert(999, "daily", enabled=True, channel_id=555, last_period=[2026, 9, 13])
-    cog = alerts_cog.Alerts(bot)
-
-    await cog._maybe_post(999, "daily", datetime(2026, 9, 14, tzinfo=timezone.utc))
-
-    channel.send.assert_not_awaited()
-    assert config_store.get_guild_alert(999, "daily")["last_period"] == [2026, 9, 13]
-
-
-async def test_maybe_post_never_posted_kind_starts_at_its_next_boundary(patched_daily):
-    channel = _fake_channel(cid=555)
-    bot = _bot_with_channel(channel)
-    config_store.set_guild_alert(999, "daily", enabled=True, channel_id=555)  # no last_period
-    cog = alerts_cog.Alerts(bot)
-    now = datetime(2026, 9, 14, 15, tzinfo=timezone.utc)
-
-    await cog._maybe_post(999, "daily", now)
-
-    # Seeded instead of posted, so nobody gets a surprise recap mid-afternoon.
-    patched_daily.assert_not_awaited()
-    channel.send.assert_not_awaited()
-    assert config_store.get_guild_alert(999, "daily")["last_period"] == [2026, 9, 14]
-
-
-async def test_existing_alerts_pick_up_the_daily_post_without_rerunning_alerts_on(
-    patched_daily, patched_card
-):
-    # A server that turned alerts on before the daily kind existed: only weekly
-    # (and friends) are stored. Daily follows that switch and channel.
+async def test_existing_alerts_do_not_resume_daily_post(patched_daily, patched_card):
     channel = _fake_channel(cid=555)
     bot = _bot_with_channel(channel)
     config_store.set_guild_alert(999, "weekly", enabled=True, channel_id=555, last_period=[2026, 38])
     cog = alerts_cog.Alerts(bot)
-
-    # First tick after deploy: daily is seeded, nothing is posted.
     await cog._run_due_alerts(datetime(2026, 9, 14, 15, tzinfo=timezone.utc))
+    await cog._run_due_alerts(datetime(2026, 9, 15, tzinfo=timezone.utc))
+    patched_daily.assert_not_awaited()
     channel.send.assert_not_awaited()
-
-    # Next midnight: the day that just ended gets its top-logger card.
-    await cog._run_due_alerts(datetime(2026, 9, 15, 0, tzinfo=timezone.utc))
-    patched_daily.assert_awaited_once_with(bot, 999, day_start=datetime(2026, 9, 14, tzinfo=timezone.utc))
-    channel.send.assert_awaited_once()
 
 
 async def test_alerts_off_stops_the_daily_post_too(fake_bot):

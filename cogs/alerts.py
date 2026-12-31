@@ -1,31 +1,8 @@
-"""Alerts cog: automatic end-of-day / week / month / year leaderboard posts.
+"""UTC hourly scheduler for weekly, monthly and year-end posts.
 
-One ``/alerts`` command group (Manage Server) turns all four alerts on or off
-together and picks the single channel they post to:
-
-  * **daily**   -- a spotlight card on the day's top logger (their avatar, name,
-    points and every title they logged) telling everyone else to pick up the
-    slack, at the end of each day.
-  * **weekly**  -- the last-7-days ranking, at the start of each week (Monday).
-  * **monthly** -- the just-ended month's ranking, on the 1st.
-  * **yearly**  -- the contest's final cumulative standings with a top-3 podium
-    congratulation, on Jan 1.
-
-A background loop (``check_alerts``) runs every hour **on** the hour, in UTC --
-which is also tadoku.app's clock, so a period rolls over here exactly when the
-site's does. For every guild with alerts enabled, once a calendar period rolls
-over it renders the card for that kind (daily via ``build_daily_top_card``;
-weekly/monthly via ``build_period_leaderboard_card``; yearly via
-``build_yearend_card``) and posts the image to the configured channel. The 00:00 tick is the one that normally
-fires them, so a wrap-up lands at midnight sharp rather than at whatever minute
-past the hour the bot last started on.
-
-A per-guild, per-kind ``last_period`` marker makes each alert fire exactly once
-per period and survive restarts: if the bot was down (or tadoku.app unreachable)
-when the period rolled over, the next hourly tick still posts it. A kind that has
-never posted (``last_period`` unset -- e.g. the daily alert on a server whose
-alerts were on before it existed) starts from its next boundary instead of
-posting straight away.
+Daily spotlights are retired. At the year boundary, publish the podium,
+complete selected-contest standings, and personal reviews before other alerts.
+Year-end sends checkpoint after each successful card and retry on failure.
 """
 
 import io
@@ -38,8 +15,8 @@ from discord import app_commands
 from discord.ext import commands, tasks
 
 import cogs.leaderboard as leaderboard
+from cogs.year_end import send_sequence
 import lib.config_store as config_store
-import lib.daily_card as daily_card
 import lib.leaderboard_card as leaderboard_card
 import lib.tadoku_client as tadoku
 from lib.permissions import is_admin
@@ -142,7 +119,7 @@ class Alerts(commands.Cog):
         others.
         """
         for guild_id in config_store.guilds_with_alerts():
-            for kind in config_store.ALERT_KINDS:
+            for kind in ("yearly", "weekly", "monthly"):
                 try:
                     await self._maybe_post(guild_id, kind, now)
                 except Exception:  # noqa: BLE001 -- one bad guild mustn't stop the rest
@@ -156,6 +133,8 @@ class Alerts(commands.Cog):
         untouched so the next tick retries; otherwise (posted, or nothing to
         post) we advance it so the wrap-up fires exactly once per period.
         """
+        if kind == "daily":
+            return  # Daily spotlight retired, including previously enabled configurations.
         settings = config_store.get_guild_alert(guild_id, kind)
         if not settings["enabled"]:
             return
@@ -169,31 +148,27 @@ class Alerts(commands.Cog):
         if settings["last_period"] == period:
             return  # already handled this day/week/month/year
 
+        if kind == "yearly":
+            channel = self.bot.get_channel(settings["channel_id"])
+            if channel is None:
+                channel = await self.bot.fetch_channel(settings["channel_id"])
+            await send_sequence(self.bot, guild_id, channel, now.year - 1, checkpoint=True)
+            config_store.set_guild_alert(guild_id, kind, last_period=period)
+            return
+
         render = leaderboard_card.render
         filename = "leaderboard.png"
         try:
-            if kind == "daily":
-                # The day that just ended: its top logger, not a ranking.
-                _contest, card = await leaderboard.build_daily_top_card(
-                    self.bot, guild_id, day_start=_previous_day_start(now)
-                )
-                render = daily_card.render
-                filename = "top-logger.png"
-            elif kind == "yearly":
-                # Year-end shows the contest's cumulative standings (like
-                # /leaderboard) plus a podium congratulation -- not a windowed tally.
-                _contest, card = await leaderboard.build_yearend_card(self.bot, guild_id)
-            else:
-                cutoff, until, title_suffix, window_phrase = _window_for(kind, now)
-                _contest, card = await leaderboard.build_period_leaderboard_card(
-                    self.bot,
-                    guild_id,
-                    cutoff=cutoff,
-                    until=until,
-                    title_suffix=title_suffix,
-                    window_phrase=window_phrase,
-                    exclude_backlog=True,  # weekly and monthly recaps
-                )
+            cutoff, until, title_suffix, window_phrase = _window_for(kind, now)
+            _contest, card = await leaderboard.build_period_leaderboard_card(
+                self.bot,
+                guild_id,
+                cutoff=cutoff,
+                until=until,
+                title_suffix=title_suffix,
+                window_phrase=window_phrase,
+                exclude_backlog=True,  # weekly and monthly recaps
+            )
         except tadoku.TadokuAPIError:
             # Transient (or contest gone): don't advance last_period, so we retry.
             _log.warning(
@@ -243,8 +218,9 @@ class Alerts(commands.Cog):
         the first post lands at that kind's *next* boundary (midnight / Monday /
         the 1st / Jan 1) rather than immediately.
         """
+        config_store.set_guild_alert(guild_id, "daily", enabled=False)
         now = datetime.now(timezone.utc)
-        for kind in config_store.ALERT_KINDS:
+        for kind in ("yearly", "weekly", "monthly"):
             if enabled:
                 config_store.set_guild_alert(
                     guild_id,
@@ -261,7 +237,7 @@ class Alerts(commands.Cog):
     # which is static and can't express "OR a named role".
     alerts_group = app_commands.Group(
         name="alerts",
-        description="Automatic end-of-day / week / month / year leaderboard posts.",
+        description="Automatic weekly / monthly / year-end leaderboard posts.",
         guild_only=True,
     )
 
@@ -271,7 +247,7 @@ class Alerts(commands.Cog):
     async def alerts_on(
         self, interaction: discord.Interaction, channel: Optional[discord.TextChannel] = None
     ):
-        """Enable the daily, weekly, monthly and year-end alerts in one channel."""
+        """Enable the weekly, monthly and year-end alerts in one channel."""
         target = channel or interaction.channel
         # Refuse a channel the bot can't post in, so the admin finds out now
         # rather than from silence at the next boundary.
@@ -283,7 +259,7 @@ class Alerts(commands.Cog):
             return
         self._set_all_alerts(interaction.guild_id, enabled=True, channel_id=target.id)
         await interaction.response.send_message(
-            f"✅ Alerts are **on** in {target.mention}: the day's top logger (every night), the "
+            f"✅ Alerts are **on** in {target.mention}: "
             "weekly wrap-up (Mondays), the monthly wrap-up (the 1st), and the year-end recap "
             "(Jan 1), all at 00:00 UTC — tadoku.app's own day boundary.",
             ephemeral=True,
@@ -305,7 +281,7 @@ class Alerts(commands.Cog):
         if settings["enabled"] and settings["channel_id"]:
             await interaction.response.send_message(
                 f"Alerts are **on**, posting to <#{settings['channel_id']}> "
-                "(daily top logger, weekly, monthly and year-end).",
+                "(weekly, monthly and year-end).",
                 ephemeral=True,
             )
         else:

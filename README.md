@@ -40,42 +40,63 @@ reject unauthorized users with an ephemeral message.
 | `/shame [enabled]` | Turns the shame call-out on `/weeklyleaderboard` and `/monthlyleaderboard` on or off for this server (default **on**). Run without `enabled` to see the current setting. |
 | `/alerts on [channel]` / `/alerts off` / `/alerts status` | One switch for all automatic leaderboard posts. See [Scheduled alerts](#scheduled-alerts). |
 | `/log on [channel]` / `/log off` / `/log status` | Live feed of new contest logs to a channel. See [Live log feed](#live-log-feed). |
+| `/eoytest [year]` | Posts the year-end podium, full standings, and every participant’s review in this channel. Defaults to the current UTC year; does not advance automatic alert markers. |
 | `/autoclaim` | Bulk-links every current-contest participant to the Discord member of the same name. See [Discord ↔ Tadoku matching](#discord--tadoku-matching). |
 
 ## Scheduled alerts
 
-Logs tagged `backlog` (case-insensitive) do not contribute points to the daily
-top-logger spotlight or weekly/monthly leaderboards, including automatic posts.
-Backlog-only participants are excluded from those rankings; for weekly/monthly
-inactivity callouts, they count as having no qualifying logs. Cumulative/year-end
-standings still include backlog points.
-
-`/alerts on channel:#somewhere` opts a server into four automatic posts (all times **UTC**, which is
-also [tadoku.app](https://tadoku.app)'s own clock — the site's contest days roll over at 00:00 UTC
-too), each for that server's current contest — one on/off switch, one channel (defaults to the
-channel you run `/alerts on` in):
+`/alerts on channel:#somewhere` enables weekly, monthly, and year-end posts.
+The daily top-logger spotlight is disabled, including for existing configurations.
+All boundaries use **UTC**. The scheduler checks on the hour.
 
 | Alert | When | Content |
 | --- | --- | --- |
-| Daily | End of each day (**00:00**) | A **top logger** spotlight for the day that just ended: their Discord avatar, name, points earned that day, every title they logged with its points, and — once they've topped two or more days running — a **streak** count of their consecutive days on top. |
-| Weekly | Start of each week (**Monday 00:00**) | The rolling last-7-days ranking (same as `/weeklyleaderboard`). |
-| Monthly | The **1st, 00:00** | The just-ended month's ranking (same as `/monthlyleaderboard` for that month). |
-| Year-end | **Jan 1, 00:00** | The contest's final cumulative standings (same as `/leaderboard`), topped with a **top-3 podium congratulation**. |
+| Weekly | Monday 00:00 | Last-seven-days leaderboard. |
+| Monthly | The 1st, 00:00 | The previous calendar month's leaderboard. |
+| Year-end | January 1, 00:00 | Podium, complete final standings, then one year-in-review card per participant. |
 
-Each alert is posted as a rendered **image card** (the same one `/weeklyleaderboard`,
-`/monthlyleaderboard` and the year-end recap draw, plus the daily top-logger card), so the bot needs
-**Attach Files** permission in the chosen channel. The daily card only shows a Discord avatar when the
-top logger has linked their tadoku name with `/claim`; otherwise it draws a placeholder. A day nobody
-logged anything posts nothing.
+The year-end sequence runs before other due alerts, in this order:
 
-`/alerts off` disables all four; `/alerts status` shows the current channel. A background task
-checks every hour **on** the hour and posts each alert at most once per period, so a wrap-up lands at
-midnight sharp — not at whatever minute past the hour the bot last restarted on — and still goes out
-on a later tick if the bot was down at midnight. The bot must be able to post in the chosen
-channel — `/alerts on` refuses one it can't send to.
+1. A large first-to-third podium with gold, silver, and bronze trim, Discord avatars,
+   names, and points logged during the year that just ended in the selected contest.
+   Equal scores are ordered by display name (then user ID). If fewer than three people
+   logged, only those people appear; with no qualifying logs the podium is omitted.
+2. **All participants** in the selected contest's cumulative leaderboard, including
+   unlinked and departed members, split into readable cards of 20. Scores come directly
+   from that contest's leaderboard; no other contest's points are added.
+3. A personal review for every participant, including those with no logs that year:
+   characters, pages, comic pages, listening hours, year points, highest-scoring log
+   (description and contest points), longest streak of consecutive UTC logging dates,
+   most-logged title and its unit totals, and favorite media category plus counts.
 
-Servers that turned alerts on before the daily post existed get it automatically, in the same channel,
-starting the next midnight — no need to run `/alerts on` again.
+Reviews and podium scores use only non-deleted logs from the selected contest created
+in the relevant UTC calendar year. Backlog logs count for year-end statistics. They
+never use cross-contest user history. Listening combines minute logs and time-tracked
+sessions without double counting. Most-logged titles and media are chosen by **log
+count**, not points. Titles use the existing title cleaner to group volume/episode
+suffixes and case variants; tied titles use alphabetical order. Different units stay
+separate. Media counts recognize anime, manga/comic, ln/novel, vn, game, and youtube;
+a log with multiple matching tags counts in each category, and tied favorites are shown.
+Unknown media tags are omitted from this breakdown. Avatars use `/claim` links, with a
+placeholder when a link or avatar is unavailable.
+
+`/eoytest [year]` (admin only) posts this exact sequence to the channel where it is run.
+With no year, it previews the current UTC year; use `/eoytest year:2026` after New Year
+to review 2026. It does not change scheduled alert markers. It requires Send Messages
+and Attach Files and may post many cards.
+
+The automatic year-end sequence records each successful card and the selected contest
+so a failure resumes on a later hourly tick, including after a restart. A crash between
+Discord accepting a message and saving its checkpoint can still duplicate that card.
+Data is fetched again on retry; it is not an immutable archive. Scan limits raise an
+error instead of publishing partial totals. Nothing automatically changes a pinned
+contest to the next year's board.
+
+Weekly/monthly rankings exclude `backlog` tags (case-insensitive) and confirmed departed
+linked members, and retain the optional inactivity callout. `/alerts off` disables
+scheduled posts; `/alerts status` reports the channel. A newly enabled alert starts at
+its next period boundary. Empty results produce no card. Tadoku failures retry on a
+later tick; weekly/monthly Discord send failures retain the existing skip behavior.
 
 ## Live log feed
 
@@ -152,7 +173,7 @@ by this forward-only feed.
 
 Leaderboards automatically omit linked participants who have left this Discord
 server. This applies to `/leaderboard`, weekly/monthly rankings, daily spotlights,
-year-end standings, and inactivity callouts. Membership is checked live when a
+and inactivity callouts. The year-end sequence includes every current-board participant. Membership is checked live when a
 new leaderboard is generated; rejoining restores the participant on the next
 post without reclaiming their name. Existing messages are not edited.
 Their claim and Tadoku scores are preserved. Unlinked participants stay visible,

@@ -190,13 +190,15 @@ def get_guild_alert(guild_id: int, kind: str) -> dict:
         "enabled": settings.get("enabled", followed.get("enabled", False)),
         "channel_id": settings.get("channel_id", followed.get("channel_id")),
         "last_period": settings.get("last_period"),
+        **({"year_end_progress": settings["year_end_progress"]} if "year_end_progress" in settings else {}),
     }
 
 
 def set_guild_alert(guild_id: int, kind: str, **fields) -> None:
     """Update some of a guild's ``kind`` wrap-up settings, leaving the rest as-is.
 
-    Accepts any of ``enabled`` / ``channel_id`` / ``last_period`` as keyword
+    Accepts ``enabled``, ``channel_id``, ``last_period``, and the resumable
+    ``year_end_progress`` checkpoint as keyword
     args and merges them into the stored settings, preserving the guild's other
     keys (contest pin, shame toggle, the other alert kind). This partial-update
     shape lets the scheduler bump only ``last_period`` without disturbing the
@@ -204,7 +206,7 @@ def set_guild_alert(guild_id: int, kind: str, **fields) -> None:
     """
     if kind not in ALERT_KINDS:
         raise ValueError(f"unknown alert kind: {kind!r}")
-    unknown = set(fields) - {"enabled", "channel_id", "last_period"}
+    unknown = set(fields) - {"enabled", "channel_id", "last_period", "year_end_progress"}
     if unknown:
         raise ValueError(f"unknown alert field(s): {sorted(unknown)}")
     data = _read()

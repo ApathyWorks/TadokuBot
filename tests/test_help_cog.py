@@ -59,7 +59,7 @@ async def test_tadokutag_replies_with_tag_guide_embed(fake_bot):
 
 def test_admin_commands_are_the_manage_server_ones():
     admin_names = {n.lstrip("/").split()[0] for n, _ in help_cog.ADMIN_COMMANDS}
-    assert admin_names == {"set_contest", "shame", "alerts", "log", "autoclaim"}
+    assert admin_names == {"set_contest", "shame", "alerts", "log", "autoclaim", "eoytest"}
 
 
 async def test_help_catalogue_covers_every_registered_command(monkeypatch):
@@ -70,7 +70,7 @@ async def test_help_catalogue_covers_every_registered_command(monkeypatch):
     bot = commands.Bot(command_prefix="!", intents=discord.Intents.default())
     for ext in (
         "cogs.leaderboard", "cogs.admin", "cogs.alerts", "cogs.log_feed",
-        "cogs.claims", "cogs.help_command", "cogs.card",
+        "cogs.claims", "cogs.help_command", "cogs.card", "cogs.year_end",
     ):
         await bot.load_extension(ext)
 

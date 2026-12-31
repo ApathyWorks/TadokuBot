@@ -54,9 +54,10 @@ MEDIA_TAGS = [
 ]
 
 ADMIN_COMMANDS = [
+    ("/eoytest [year]", "Post the podium, complete standings and every participant’s year review here."),
     ("/set_contest", "Pick which contest /leaderboard shows."),
     ("/shame", "Toggle the weekly \"logged nothing\" call-out."),
-    ("/alerts on|off|status", "Automatic daily top-logger / weekly / monthly / year-end posts."),
+    ("/alerts on|off|status", "Automatic weekly / monthly / year-end posts."),
     ("/log on|off|status", "Live feed of new contest logs to a channel."),
     ("/autoclaim", "Auto-link participants to same-named Discord members."),
 ]
