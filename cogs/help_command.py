@@ -54,7 +54,7 @@ MEDIA_TAGS = [
 ]
 
 ADMIN_COMMANDS = [
-    ("/eoytest [year]", "Post the podium, complete standings and every participant’s year review here."),
+    ("/eoytest [year]", "Post the podium, complete standings and year reviews for scoring participants here."),
     ("/set_contest", "Pick which contest /leaderboard shows."),
     ("/shame", "Toggle the weekly \"logged nothing\" call-out."),
     ("/alerts on|off|status", "Automatic weekly / monthly / year-end posts."),

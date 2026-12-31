@@ -18,7 +18,7 @@ def _text(draw, xy, value, size=28, color=INK, width=1000, bold=False):
 
 
 def _podium(title, year, rows, reviews):
-    image = Image.new("RGB", (1500, 880), BG)
+    image = Image.new("RGB", (1500, 835), BG)
     draw = ImageDraw.Draw(image)
     _text(draw, (60, 40), f"{year} · THE TOP THREE", 52, GOLD, 1380, True)
     _text(draw, (60, 110), title, 30, INK_SOFT, 1380)
@@ -34,7 +34,6 @@ def _podium(title, year, rows, reviews):
         points = reviews[row["user_id"]]["points"]
         _text(draw, (x + 25, 645), f"{points:,.1f} pts", 46, color, 415, True)
         _text(draw, (x + 25, 715), f"{reviews[row['user_id']]['count']:,} logs", 26, INK_SOFT, 415)
-    _text(draw, (60, 820), "Selected contest · UTC calendar year · equal scores ordered by name", 24, INK_SOFT, 1380)
     return _png(image)
 
 
@@ -70,7 +69,7 @@ def _review(title, year, row, review):
     ]
     font = _font(28)
     wrapped = [(label, _wrap(value, 1000, font)) for label, value in sections]
-    height = 540 + sum(62 + 38 * len(lines) for _, lines in wrapped) + 80
+    height = 540 + sum(62 + 38 * len(lines) for _, lines in wrapped) + 20
     image = Image.new("RGB", (1120, height), BG)
     draw = ImageDraw.Draw(image)
     draw.rectangle((0, 0, 10, height), fill=GOLD)
@@ -99,7 +98,6 @@ def _review(title, year, row, review):
             draw.text((50, y), line, font=font, fill=INK)
             y += 38
         y += 22
-    _text(draw, (50, y + 10), "Selected contest only · UTC dates · longest consecutive logging streak", 22, INK_SOFT, 1020)
     return _png(image)
 
 

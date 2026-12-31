@@ -75,6 +75,8 @@ async def send_sequence(bot, guild_id, channel, year, *, checkpoint=False):
             footer=f"{offset + 1}–{min(offset + 20, len(rows))} of {len(rows)} participants · selected contest totals")
         jobs.append((f"standings-{offset // 20 + 1}", leaderboard_card.render, (card,)))
     for row in rows:
+        if reviews[row["user_id"]]["points"] == 0:
+            continue
         jobs.append((f"review-{row['user_id']}", year_end_card.render_review,
                      (contest["title"], year, row, reviews[row["user_id"]])))
     sent = 0
@@ -95,7 +97,7 @@ class YearEnd(commands.Cog):
         self.bot = bot
         self.running = set()
 
-    @app_commands.command(name="eoytest", description="Post the podium, full standings and everyone's year review here.")
+    @app_commands.command(name="eoytest", description="Post the podium, full standings and year reviews for scoring participants here.")
     @app_commands.describe(year="Year to review (defaults to the current UTC year).")
     @app_commands.guild_only()
     @is_admin()

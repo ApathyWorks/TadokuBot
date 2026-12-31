@@ -40,7 +40,7 @@ reject unauthorized users with an ephemeral message.
 | `/shame [enabled]` | Turns the shame call-out on `/weeklyleaderboard` and `/monthlyleaderboard` on or off for this server (default **on**). Run without `enabled` to see the current setting. |
 | `/alerts on [channel]` / `/alerts off` / `/alerts status` | One switch for all automatic leaderboard posts. See [Scheduled alerts](#scheduled-alerts). |
 | `/log on [channel]` / `/log off` / `/log status` | Live feed of new contest logs to a channel. See [Live log feed](#live-log-feed). |
-| `/eoytest [year]` | Posts the year-end podium, full standings, and every participant’s review in this channel. Defaults to the current UTC year; does not advance automatic alert markers. |
+| `/eoytest [year]` | Posts the year-end podium, full standings, and reviews for participants with nonzero year points in this channel. Defaults to the current UTC year; does not advance automatic alert markers. |
 | `/autoclaim` | Bulk-links every current-contest participant to the Discord member of the same name. See [Discord ↔ Tadoku matching](#discord--tadoku-matching). |
 
 ## Scheduled alerts
@@ -64,7 +64,7 @@ The year-end sequence runs before other due alerts, in this order:
 2. **All participants** in the selected contest's cumulative leaderboard, including
    unlinked and departed members, split into readable cards of 20. Scores come directly
    from that contest's leaderboard; no other contest's points are added.
-3. A personal review for every participant, including those with no logs that year:
+3. A personal review for each participant with nonzero points that year:
    characters, pages, comic pages, listening hours, year points, highest-scoring log
    (description and contest points), longest streak of consecutive UTC logging dates,
    most-logged title and its unit totals, and favorite media category plus counts.
@@ -173,7 +173,7 @@ by this forward-only feed.
 
 Leaderboards automatically omit linked participants who have left this Discord
 server. This applies to `/leaderboard`, weekly/monthly rankings, daily spotlights,
-and inactivity callouts. The year-end sequence includes every current-board participant. Membership is checked live when a
+and inactivity callouts. The final year-end standings include every current-board participant; personal reviews skip zero-point years. Membership is checked live when a
 new leaderboard is generated; rejoining restores the participant on the next
 post without reclaiming their name. Existing messages are not edited.
 Their claim and Tadoku scores are preserved. Unlinked participants stay visible,

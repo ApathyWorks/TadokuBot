@@ -123,7 +123,7 @@ async def test_actual_renderers_support_empty_reviews_and_long_japanese_titles()
     assert image.width == 1120 and image.height > 800
     empty = year_review.summarize([], leaderboard._parse_timestamp)
     assert Image.open(BytesIO(await year_end_card.render_review("Board", 2026, row, empty))).format == "PNG"
-    assert Image.open(BytesIO(await year_end_card.render_podium("Board", 2026, [row], {"u0": review}))).size == (1500, 880)
+    assert Image.open(BytesIO(await year_end_card.render_podium("Board", 2026, [row], {"u0": review}))).size == (1500, 835)
 
 
 @pytest.mark.parametrize("changes, expected", [
@@ -155,3 +155,18 @@ async def test_admin_preview_uses_current_year_and_channel(sequence, fake_bot):
     assert interaction.channel.send.await_count == 25
     assert not cog.running
     assert config_store.get_guild_alert(999, "yearly")["last_period"] is None
+
+
+@pytest.mark.parametrize("checkpoint", [False, True])
+async def test_zero_point_reviews_skipped_but_standings_include_everyone(sequence, fake_bot, checkpoint):
+    _, rows, reviews = sequence.return_value
+    # A participant with zero-point logs and one with no logs both skip reviews.
+    reviews["u0"]["points"] = 0
+    reviews["u1"] = year_review.summarize([], leaderboard._parse_timestamp)
+    channel = SimpleNamespace(send=AsyncMock())
+    assert await year_end.send_sequence(fake_bot, 999, channel, 2026, checkpoint=checkpoint) == 23
+    names = [call.kwargs["file"].filename for call in channel.send.call_args_list]
+    assert names[:3] == ["podium.png", "standings-1.png", "standings-2.png"]
+    assert names[3:] == [f"review-u{i}.png" for i in range(2, 22)]
+    cards = [call.args[0] for call in year_end.leaderboard_card.render.call_args_list]
+    assert [entry["user_id"] for card in cards for entry in card.entries] == [row["user_id"] for row in rows]
