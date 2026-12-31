@@ -41,6 +41,7 @@ reject unauthorized users with an ephemeral message.
 | `/alerts on [channel]` / `/alerts off` / `/alerts status` | One switch for all automatic leaderboard posts. See [Scheduled alerts](#scheduled-alerts). |
 | `/log on [channel]` / `/log off` / `/log status` | Live feed of new contest logs to a channel. See [Live log feed](#live-log-feed). |
 | `/eoytest [year]` | Posts the year-end podium, full standings, and reviews for participants with nonzero year points in this channel. Defaults to the current UTC year; does not advance automatic alert markers. |
+| `/claimfor discordname:<member> tadokuname:<name>` | Links a selected Discord member to a Tadoku username on their behalf. Uses the same current-contest and uniqueness checks as `/claim`; existing claims are never overwritten. |
 | `/autoclaim` | Bulk-links every current-contest participant to the Discord member of the same name. See [Discord ↔ Tadoku matching](#discord--tadoku-matching). |
 
 ## Scheduled alerts
@@ -192,6 +193,7 @@ one member** (matching is case- and whitespace-insensitive, like the leaderboard
 - **`/claim username`** is the manual fallback for anyone `/autoclaim` couldn't match (e.g. their
   Discord name differs from their Tadoku name). It refuses a username that isn't on the leaderboard,
   one already claimed by someone else, or a second claim by a member who already has one.
+- **`/claimfor discordname:<member> tadokuname:<name>`** lets an admin select a server member in Discord’s member picker and claim their Tadoku name for them. For example: `/claimfor discordname:@Nick tadokuname:Ruby`. Replies are private to the admin. The member must unclaim first if they already have a link.
 - **`/unclaim`** frees your username; **`/unclaimedlist`** shows who's still unmatched.
 
 ## Setup

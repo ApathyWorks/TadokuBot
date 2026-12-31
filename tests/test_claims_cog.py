@@ -299,3 +299,62 @@ async def test_autoclaim_reports_api_error(fake_bot):
 
     args, _ = interaction.followup.send.await_args
     assert "tadoku.app" in args[0]
+
+
+async def test_claimfor_links_selected_member_without_changing_admin_claim(fake_bot):
+    config_store.set_claim(999, 111, "AdminName")
+    cog = claims_cog.Claims(fake_bot)
+    interaction = make_interaction(guild_id=999, user_id=111)
+    await cog.claimfor.callback(cog, interaction, discordname=_member(222, "Nick"), tadokuname="ruby")
+    assert config_store.get_guild_claims(999) == {"111": "AdminName", "222": "Ruby "}
+    interaction.response.defer.assert_awaited_once_with(ephemeral=True)
+    assert interaction.followup.send.call_args.kwargs["ephemeral"] is True
+    assert "<@222>" in interaction.followup.send.call_args.args[0]
+
+
+@pytest.mark.parametrize("failure", ["member_claimed", "name_taken", "missing", "api_error"])
+async def test_claimfor_rejects_invalid_claims_without_modifying_state(fake_bot, failure):
+    if failure == "member_claimed":
+        config_store.set_claim(999, 222, "Existing")
+    elif failure == "name_taken":
+        config_store.set_claim(999, 333, " ruby ")
+    elif failure == "missing":
+        leaderboard_cog._find_leaderboard_entry.return_value = None
+    else:
+        leaderboard_cog._resolve_contest.side_effect = tadoku_client.TadokuAPIError("offline")
+    before = config_store.get_guild_claims(999)
+    cog = claims_cog.Claims(fake_bot)
+    interaction = make_interaction(guild_id=999)
+    await cog.claimfor.callback(cog, interaction, discordname=_member(222, "Nick"), tadokuname="ruby")
+    assert config_store.get_guild_claims(999) == before
+    assert interaction.followup.send.call_args.kwargs["ephemeral"] is True
+    expected = {"member_claimed": "has already claimed", "name_taken": "already claimed by", "missing": "isn't on the leaderboard", "api_error": "Couldn't reach"}
+    assert expected[failure] in interaction.followup.send.call_args.args[0]
+
+
+@pytest.mark.parametrize("competing_id, competing_name", [(222, "Another"), (333, "ruby")])
+async def test_claimfor_rechecks_claims_after_network_lookup(fake_bot, competing_id, competing_name):
+    async def lookup(*args):
+        config_store.set_claim(999, competing_id, competing_name)
+        return {"user_display_name": "Ruby"}
+    leaderboard_cog._find_leaderboard_entry.side_effect = lookup
+    cog = claims_cog.Claims(fake_bot)
+    interaction = make_interaction(guild_id=999)
+    await cog.claimfor.callback(cog, interaction, discordname=_member(222, "Nick"), tadokuname="ruby")
+    assert config_store.get_guild_claims(999) == {str(competing_id): competing_name}
+
+
+@pytest.mark.parametrize("manage_guild, role, allowed", [(True, "", True), (False, "Moderator", True), (False, "Member", False)])
+async def test_claimfor_requires_existing_admin_permissions(manage_guild, role, allowed):
+    from lib.permissions import NotAdmin
+    interaction = make_interaction(guild_id=999)
+    interaction.permissions = SimpleNamespace(manage_guild=manage_guild)
+    interaction.client = SimpleNamespace(admin_roles={"moderator"})
+    interaction.user.roles = [SimpleNamespace(name=role)]
+    command = claims_cog.Claims.claimfor
+    assert command.guild_only
+    if allowed:
+        assert await command.checks[0](interaction)
+    else:
+        with pytest.raises(NotAdmin):
+            await command.checks[0](interaction)

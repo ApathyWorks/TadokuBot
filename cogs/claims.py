@@ -7,6 +7,7 @@ at most one member.
 
 Commands:
   * ``/claim username`` -- a member links themselves to a contest participant.
+  * ``/claimfor discordname tadokuname`` -- (admin) link a selected member.
   * ``/unclaim``        -- a member drops their own claim.
   * ``/unclaimedlist``  -- list contest participants nobody has claimed yet.
   * ``/autoclaim``      -- (admin) bulk-link every participant to the Discord
@@ -99,15 +100,41 @@ class Claims(commands.Cog):
         contest's leaderboard (guards against typos). Stores the leaderboard's
         canonical spelling of the name.
         """
-        # Resolving the contest/leaderboard is a network call; defer ephemerally.
+        await self._claim_for(interaction, interaction.user, username)
+
+    @app_commands.command(
+        name="claimfor",
+        description="Link a Discord member to a Tadoku username on their behalf.",
+    )
+    @app_commands.describe(
+        discordname="Discord member to link (select a server member).",
+        tadokuname="Their Tadoku display name, as shown on the current leaderboard.",
+    )
+    @app_commands.guild_only()
+    @is_admin()
+    async def claimfor(
+        self, interaction: discord.Interaction, discordname: discord.Member, tadokuname: str
+    ):
+        """Admin-assisted claim with the same uniqueness rules as /claim."""
+        await self._claim_for(interaction, discordname, tadokuname)
+
+    async def _claim_for(self, interaction, member, username):
+        """Validate and persist a manual claim for the caller or a selected member."""
         await interaction.response.defer(ephemeral=True)
+        own = member.id == interaction.user.id
+
+        def existing_message(name):
+            if own:
+                return f"You've already claimed **{name}**. Use `/unclaim` first if you want to change it."
+            return (
+                f"<@{member.id}> has already claimed **{name}**. "
+                "They must use `/unclaim` first to change it."
+            )
 
         claims = config_store.get_guild_claims(interaction.guild_id)
-        mine = claims.get(str(interaction.user.id))
-        if mine is not None:
-            await interaction.followup.send(
-                f"You've already claimed **{mine}**. Use `/unclaim` first if you want to change it."
-            )
+        existing = claims.get(str(member.id))
+        if existing is not None:
+            await interaction.followup.send(existing_message(existing), ephemeral=True)
             return
 
         try:
@@ -115,27 +142,36 @@ class Claims(commands.Cog):
             entry = await leaderboard._find_leaderboard_entry(self.bot, contest["id"], username)
         except tadoku.TadokuAPIError:
             await interaction.followup.send(
-                "❌ Couldn't reach tadoku.app right now. Try again in a moment."
+                "❌ Couldn't reach tadoku.app right now. Try again in a moment.", ephemeral=True
             )
             return
 
         if entry is None:
             await interaction.followup.send(
-                f"**{username}** isn't on the leaderboard for **{contest['title']}**. Check the spelling."
+                f"**{username}** isn't on the leaderboard for **{contest['title']}**. Check the spelling.",
+                ephemeral=True,
             )
             return
 
-        # Use the leaderboard's own spelling for storage and display.
+        # Re-read after network awaits: another command may have claimed either
+        # side meanwhile. Validation and persistence below have no await between them.
+        claims = config_store.get_guild_claims(interaction.guild_id)
+        existing = claims.get(str(member.id))
+        if existing is not None:
+            await interaction.followup.send(existing_message(existing), ephemeral=True)
+            return
         canonical = entry["user_display_name"]
         taken_by = _find_claimer(claims, canonical)
         if taken_by is not None:
             await interaction.followup.send(
-                f"**{canonical}** is already claimed by <@{taken_by}>."
+                f"**{canonical}** is already claimed by <@{taken_by}>.", ephemeral=True
             )
             return
 
-        config_store.set_claim(interaction.guild_id, interaction.user.id, canonical)
-        await interaction.followup.send(f"✅ You're now linked to **{canonical}**.")
+        config_store.set_claim(interaction.guild_id, member.id, canonical)
+        message = (f"✅ You're now linked to **{canonical}**." if own
+                   else f"✅ Linked <@{member.id}> to **{canonical}**.")
+        await interaction.followup.send(message, ephemeral=True)
 
     @app_commands.command(
         name="unclaim",
