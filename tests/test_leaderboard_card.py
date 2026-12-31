@@ -108,10 +108,31 @@ def test_styled_full_page_and_tied_weekly_award_preserve_input():
     before = deepcopy(card)
     image = Image.open(io.BytesIO(leaderboard_card._render(card)))
     assert card == before
-    assert image.getpixel((0, 0))[3] == 0
+    assert image.getpixel((0, 0)) == (13, 20, 30, 255)
     from lib.log_card import year_color
     # Lanczos resampling can shift edge colors by a few levels.
-    border = image.getpixel((image.width // 2, 1))[:3]
+    border = image.getpixel((image.width // 2, 12))[:3]
     assert all(abs(actual - expected) <= 4 for actual, expected in zip(border, year_color(2026)))
     card.weekly_titles = [("長い日本語タイトル" * 20, Decimal("123.4"))]
     assert _dims(card)[1] > image.height
+
+
+def test_preview_pages_preserve_every_entry_and_show_awards_and_notes_once():
+    card = leaderboard_card.LeaderboardCard(
+        title="Board", entries=_entries(15), footer="Top 15 of 40",
+        weekly_titles=[("Title", Decimal("12"))], note_title="Inactive", note_body="A, B",
+    )
+    before = deepcopy(card)
+    pages = leaderboard_card.preview_pages(card)
+    assert [len(page.entries) for page in pages] == [3, 6, 6]
+    assert [entry for page in pages for entry in page.entries] == card.entries
+    assert [page.weekly_titles for page in pages] == [card.weekly_titles, None, None]
+    assert [page.note_body for page in pages] == [None, None, "A, B"]
+    assert card == before
+
+
+def test_monthly_preview_pages_keep_original_rank_numbers():
+    card = leaderboard_card.LeaderboardCard(title="Board", entries=_entries(15), footer="Top 15")
+    pages = leaderboard_card.preview_pages(card)
+    assert [len(page.entries) for page in pages] == [6, 6, 3]
+    assert pages[-1].entries[0]["rank"] == 13

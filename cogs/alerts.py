@@ -201,8 +201,9 @@ class Alerts(commands.Cog):
             return
 
         if card is not None:
-            png = await render(card)
-            await self._post(guild_id, settings["channel_id"], png, filename=filename)
+            for page in leaderboard_card.preview_pages(card):
+                png = await render(page)
+                await self._post(guild_id, settings["channel_id"], png, filename=filename)
         # Advance the marker whether we posted or there was simply nothing to
         # post, so an empty period doesn't get re-checked every hour.
         config_store.set_guild_alert(guild_id, kind, last_period=period)

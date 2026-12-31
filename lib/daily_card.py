@@ -88,17 +88,17 @@ def _render(card: DailyTopCard) -> bytes:
     content_x = MARGIN
     right = WIDTH - MARGIN
 
-    kicker_font = _font(16 * S, bold=True)
+    kicker_font = _font(22 * S, bold=True)
     date_font = _font(22 * S)
     name_font = _font(36 * S, bold=True)
     score_font = _font(46 * S, bold=True)
     score_label_font = _font(22 * S)
-    streak_label_font = _font(16 * S, bold=True)
+    streak_label_font = _font(22 * S, bold=True)
     streak_value_font = _font(38 * S, bold=True)
-    section_font = _font(15 * S, bold=True)
+    section_font = _font(22 * S, bold=True)
     title_font = _font(22 * S)
     title_points_font = _font(22 * S, bold=True)
-    footer_font = _font(16 * S)
+    footer_font = _font(22 * S)
 
     # -- layout pass: stack the blocks top to bottom so the canvas height fits. --
     kicker_y = MARGIN
@@ -190,7 +190,8 @@ def _render(card: DailyTopCard) -> bytes:
 
     img = img.resize((round(WIDTH * ZOOM), round(total_h * ZOOM)), Image.LANCZOS)
     buffer = io.BytesIO()
-    img.save(buffer, format="PNG")
+    from lib.card_preview import finish
+    finish(img, GOLD).save(buffer, format="PNG")
     return buffer.getvalue()
 
 

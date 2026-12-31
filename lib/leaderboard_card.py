@@ -5,7 +5,7 @@ Weekly awards, ties, notes and full year-end pagination remain caller-controlled
 
 import asyncio
 import io
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from datetime import datetime, timezone
 from typing import Optional
@@ -29,6 +29,7 @@ ZOOM = 1.5
 
 WIDTH = 854
 MARGIN = 40
+PREVIEW_ROWS = 6
 
 # Medal fill per top-three rank (gold / silver / bronze).
 MEDAL = {1: (214, 175, 84), 2: (183, 189, 201), 3: (200, 143, 92)}
@@ -104,10 +105,10 @@ def _render(card: LeaderboardCard) -> bytes:
     row_score_font = _font(23 * S, bold=True)
     top_badge_font = _font(24 * S, bold=True)
     row_badge_font = _font(19 * S, bold=True)
-    tie_font = _font(16 * S)
-    note_title_font = _font(15 * S, bold=True)
+    tie_font = _font(22 * S)
+    note_title_font = _font(22 * S, bold=True)
     note_body_font = _font(20 * S)
-    footer_font = _font(16 * S)
+    footer_font = _font(22 * S)
 
     # A throwaway canvas just for measuring text during the layout pass.
     measure = ImageDraw.Draw(Image.new("RGB", (1, 1)))
@@ -141,7 +142,7 @@ def _render(card: LeaderboardCard) -> bytes:
         pad = 16
         body_max = (right - content_x - 2 * pad) * S
         note_lines = _wrap(measure, card.note_body, note_body_font, body_max)
-        title_h = 24 if card.note_title else 0
+        title_h = 34 if card.note_title else 0
         body_h = len(note_lines) * 26
         box_h = 2 * pad + title_h + body_h
         note_box = (content_x, y, box_h, pad, title_h)
@@ -164,7 +165,7 @@ def _render(card: LeaderboardCard) -> bytes:
               "YEAR-END RECAP" if card.accent == "gold" else "LEADERBOARD",
               font=note_title_font, fill=accent, anchor="lt")
     draw.text((right*S, (divider_y+12)*S), "POINTS",
-              font=_font(11*S, True), fill=INK_SOFT, anchor="rt")
+              font=_font(18*S, True), fill=INK_SOFT, anchor="rt")
 
     # Header: the contest name, the scope on its own line beneath it, then a
     # hairline divider under both.
@@ -269,10 +270,31 @@ def _render(card: LeaderboardCard) -> bytes:
 
     img = img.resize((round(WIDTH * ZOOM), round(total_h * ZOOM)), Image.LANCZOS)
     buffer = io.BytesIO()
-    img.save(buffer, format="PNG")
+    from lib.card_preview import finish
+    finish(img, accent).save(buffer, format="PNG")
     return buffer.getvalue()
 
 
 async def render(card: LeaderboardCard) -> bytes:
     """Render the leaderboard card off the event loop; returns PNG bytes."""
     return await asyncio.to_thread(_render, card)
+
+
+def preview_pages(card: LeaderboardCard) -> list[LeaderboardCard]:
+    """Split presentation only; retain every ranked entry, award and note."""
+    pages = []
+    offset = 0
+    while offset < len(card.entries):
+        limit = 3 if offset == 0 and card.weekly_titles is not None else PREVIEW_ROWS
+        end = min(offset + limit, len(card.entries))
+        pages.append(replace(
+            card, entries=card.entries[offset:end],
+            weekly_titles=card.weekly_titles if offset == 0 else None,
+            note_title=card.note_title if end == len(card.entries) else None,
+            note_body=card.note_body if end == len(card.entries) else None,
+        ))
+        offset = end
+    if len(pages) > 1:
+        for i, page in enumerate(pages):
+            page.footer = f"Page {i+1}/{len(pages)} · {card.footer}"
+    return pages or [card]

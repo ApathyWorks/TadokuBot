@@ -66,6 +66,11 @@ async def send_sequence(bot, guild_id, channel, year, *, checkpoint=False, revie
     if not rows:
         return 0
     progress["contest_id"] = contest["id"]
+    # An in-flight recap keeps its original page boundaries across an upgrade.
+    page_size = progress.setdefault(
+        "standings_page_size", 20 if any(key.startswith("standings-") for key in progress["sent"])
+        else leaderboard_card.PREVIEW_ROWS,
+    )
     if checkpoint:
         config_store.set_guild_alert(guild_id, "yearly", year_end_progress=progress)
     podium = sorted((r for r in rows if reviews[r["user_id"]]["count"]),
@@ -79,12 +84,12 @@ async def send_sequence(bot, guild_id, channel, year, *, checkpoint=False, revie
         review_names[key] = row["name"]
         jobs.append((key, year_end_card.render_review,
                      (contest["title"], year, row, reviews[row["user_id"]])))
-    for offset in range(0, len(rows), 20):
+    for offset in range(0, len(rows), page_size):
         card = leaderboard_card.LeaderboardCard(
             title=contest["title"], subtitle="Final Standings",
-            entries=rows[offset:offset + 20], accent="gold", theme_year=year,
-            footer=f"{offset + 1}–{min(offset + 20, len(rows))} of {len(rows)} participants · selected contest totals")
-        jobs.append((f"standings-{offset // 20 + 1}", leaderboard_card.render, (card,)))
+            entries=rows[offset:offset + page_size], accent="gold", theme_year=year,
+            footer=f"{offset + 1}–{min(offset + page_size, len(rows))} of {len(rows)} participants · selected contest totals")
+        jobs.append((f"standings-{offset // page_size + 1}", leaderboard_card.render, (card,)))
     if podium:
         jobs.append(("podium", year_end_card.render_podium, (contest["title"], year, podium, reviews)))
 

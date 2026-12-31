@@ -39,11 +39,11 @@ async def test_render_card_returns_png_of_expected_size():
     assert img.size == (log_card.WIDTH, log_card.HEIGHT)
 
 
-async def test_log_card_has_transparent_rounded_corners():
+async def test_log_card_has_solid_preview_margins():
     data = await profile_card.render_card(display_name="ruby", this_log="Reading · 1 Page · +1 pts")
     image = _valid_png(data).convert("RGBA")
     for xy in ((0, 0), (log_card.WIDTH-1, 0), (0, log_card.HEIGHT-1), (log_card.WIDTH-1, log_card.HEIGHT-1)):
-        assert image.getpixel(xy)[3] < 16
+        assert image.getpixel(xy) == (13, 20, 30, 255)
     assert image.getpixel((log_card.WIDTH//2, log_card.HEIGHT//2))[3] == 255
 
 
@@ -200,7 +200,7 @@ async def test_year_badges_are_sorted_filtered_and_use_matching_accent():
         assert image.size == (1280, 728)
         assert image.getpixel((50, 690))[:3] == year_color(2026)
         assert image.getpixel((142, 690))[:3] == year_color(2027)
-        assert year_color(year) in set(image.crop((1070, 40, 1230, 66)).convert("RGB").getdata())
+        assert year_color(year) in set(image.crop((950, 32, 1230, 74)).convert("RGB").getdata())
 
 
 async def test_year_badges_wrap_without_dropping_history():

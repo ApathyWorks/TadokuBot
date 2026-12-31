@@ -22,7 +22,8 @@ def _finish(image, accent):
     ImageDraw.Draw(mask).rounded_rectangle(bounds, radius=30, fill=255)
     image.putalpha(mask)
     ImageDraw.Draw(image).rounded_rectangle(bounds, radius=30, outline=accent, width=3)
-    return _png(image)
+    from lib.card_preview import finish
+    return _png(finish(image, accent))
 
 
 def _png(image):
@@ -40,9 +41,9 @@ def _podium(title, year, rows, reviews):
     accent = year_color(year)
     image = _canvas(1500, 835)
     draw = ImageDraw.Draw(image)
-    _text(draw, (60, 28), f"{year} · THE TOP THREE", 22, accent, 1380, True)
+    _text(draw, (60, 28), f"{year} · THE TOP THREE", 30, accent, 1380, True)
     _text(draw, (60, 65), "A year worth celebrating.", 46, INK, 1380, True)
-    _text(draw, (60, 130), title, 26, INK_SOFT, 1380)
+    _text(draw, (60, 130), title, 32, INK_SOFT, 1380)
     for i, row in enumerate(rows):
         x = 45 + i * 480
         color = MEDAL[i + 1]
@@ -94,13 +95,13 @@ def _review(title, year, row, review):
     accent = year_color(year)
     image = _canvas(1120, height)
     draw = ImageDraw.Draw(image)
-    _text(draw, (50, 35), f"{year} · YOUR YEAR IN REVIEW", 24, accent, 1020, True)
+    _text(draw, (50, 35), f"{year} · YOUR YEAR IN REVIEW", 30, accent, 1020, True)
     avatar = _circular_avatar(row.get("avatar"), 125)
     image.paste(avatar, (50, 110), avatar)
     draw.ellipse((49, 109, 176, 236), outline=accent, width=3)
     _text(draw, (200, 120), row["name"], 44, INK, 860, True)
-    _text(draw, (200, 185), title, 25, INK_SOFT, 860)
-    _text(draw, (50, 255), "TOTAL POINTS", 16, INK_SOFT, 650, True)
+    _text(draw, (200, 185), title, 30, INK_SOFT, 860)
+    _text(draw, (50, 255), "TOTAL POINTS", 26, INK_SOFT, 650, True)
     _text(draw, (50, 277), f"{review['points']:,.1f}", 48, accent, 650, True)
     _text(draw, (680, 280), f"{review['count']:,} logs · best streak: {review['streak']} days", 22, INK, 390)
     totals = review["totals"]
@@ -109,7 +110,8 @@ def _review(title, year, row, review):
         x = 50 + i * 260
         if i:
             draw.line((x-8, 380, x-8, 462), fill=BORDER, width=1)
-        _text(draw, (x + 16, 370), key.upper(), 20, INK_SOFT, 215)
+        label = "LISTENING (H)" if key == "listening hours" else key.upper()
+        _text(draw, (x + 16, 370), label, 24, INK_SOFT, 215)
         number = f"{totals.get(key, 0):,.2f}".rstrip("0").rstrip(".")
         size = 30
         while size > 12 and draw.textlength(number, font=_font(size, True)) > 215:
@@ -118,7 +120,7 @@ def _review(title, year, row, review):
     y = 530
     for label, lines in wrapped:
         draw.line((50, y-12, 1070, y-12), fill=BORDER, width=1)
-        _text(draw, (50, y), label, 21, accent, 1020, True)
+        _text(draw, (50, y), label, 26, accent, 1020, True)
         y += 40
         for line in lines:
             draw.text((50, y), line, font=font, fill=INK)

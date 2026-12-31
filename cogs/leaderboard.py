@@ -809,10 +809,11 @@ class Leaderboard(commands.Cog):
             )
             return
 
-        png = await leaderboard_card.render(card)
-        await interaction.followup.send(
-            file=discord.File(io.BytesIO(png), filename="leaderboard.png")
-        )
+        for page in leaderboard_card.preview_pages(card):
+            png = await leaderboard_card.render(page)
+            await interaction.followup.send(
+                file=discord.File(io.BytesIO(png), filename="leaderboard.png")
+            )
 
     @app_commands.command(
         name="weeklyleaderboard",

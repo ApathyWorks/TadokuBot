@@ -64,13 +64,27 @@ def sequence(monkeypatch):
 
 async def test_sequence_order_all_users_and_preview_leaves_state_unchanged(sequence, fake_bot):
     channel = SimpleNamespace(send=AsyncMock())
-    assert await year_end.send_sequence(fake_bot, 999, channel, 2026) == 25
+    assert await year_end.send_sequence(fake_bot, 999, channel, 2026) == 27
     names = [c.kwargs["file"].filename for c in channel.send.call_args_list]
-    assert names[-3:] == ["standings-1.png", "standings-2.png", "podium.png"]
-    assert names[:-3] == [f"review-u{i}.png" for i in range(22)]
+    assert names[-5:] == ["standings-1.png", "standings-2.png", "standings-3.png", "standings-4.png", "podium.png"]
+    assert names[:-5] == [f"review-u{i}.png" for i in range(22)]
     assert config_store.get_guild_alert(999, "yearly")["last_period"] is None
     assert "year_end_progress" not in config_store.get_guild_alert(999, "yearly")
     assert config_store.get_yearly_participants(999, 2026) is None
+
+
+async def test_existing_standings_checkpoint_keeps_old_page_boundaries(sequence, fake_bot):
+    config_store.set_guild_alert(999, "yearly", year_end_progress={
+        "year": 2026, "contest_id": "c1",
+        "sent": [f"review-u{i}" for i in range(22)] + ["standings-1"],
+    })
+    channel = SimpleNamespace(send=AsyncMock())
+    await year_end.send_sequence(fake_bot, 999, channel, 2026, checkpoint=True)
+    assert [call.kwargs["file"].filename for call in channel.send.call_args_list] == [
+        "standings-2.png", "podium.png",
+    ]
+    card = year_end.leaderboard_card.render.call_args.args[0]
+    assert [entry["user_id"] for entry in card.entries] == ["u20", "u21"]
 
 
 async def test_sequence_retries_after_last_success_and_pins_contest(sequence, fake_bot):
@@ -78,7 +92,7 @@ async def test_sequence_retries_after_last_success_and_pins_contest(sequence, fa
     with pytest.raises(RuntimeError):
         await year_end.send_sequence(fake_bot, 999, channel, 2026, checkpoint=True)
     channel.send = AsyncMock()
-    assert await year_end.send_sequence(fake_bot, 999, channel, 2026, checkpoint=True) == 24
+    assert await year_end.send_sequence(fake_bot, 999, channel, 2026, checkpoint=True) == 26
     assert channel.send.call_args_list[0].kwargs["file"].filename == "review-u1.png"
     assert sequence.call_args.args[-1] == "c1"
 
@@ -157,7 +171,7 @@ async def test_admin_preview_uses_current_year_and_channel(sequence, fake_bot):
     cog = year_end.YearEnd(fake_bot)
     await cog.eoytest.callback(cog, interaction)
     assert sequence.call_args.args[2] == datetime.now(timezone.utc).year
-    assert interaction.channel.send.await_count == 25
+    assert interaction.channel.send.await_count == 27
     assert not cog.running
     assert config_store.get_guild_alert(999, "yearly")["last_period"] is None
 
@@ -169,10 +183,10 @@ async def test_zero_point_reviews_skipped_but_standings_include_everyone(sequenc
     reviews["u0"]["points"] = 0
     reviews["u1"] = year_review.summarize([], leaderboard._parse_timestamp)
     channel = SimpleNamespace(send=AsyncMock())
-    assert await year_end.send_sequence(fake_bot, 999, channel, 2026, checkpoint=checkpoint) == 23
+    assert await year_end.send_sequence(fake_bot, 999, channel, 2026, checkpoint=checkpoint) == 25
     names = [call.kwargs["file"].filename for call in channel.send.call_args_list]
-    assert names[-3:] == ["standings-1.png", "standings-2.png", "podium.png"]
-    assert names[:-3] == [f"review-u{i}.png" for i in range(2, 22)]
+    assert names[-5:] == ["standings-1.png", "standings-2.png", "standings-3.png", "standings-4.png", "podium.png"]
+    assert names[:-5] == [f"review-u{i}.png" for i in range(2, 22)]
     cards = [call.args[0] for call in year_end.leaderboard_card.render.call_args_list]
     assert [entry["user_id"] for card in cards for entry in card.entries] == [row["user_id"] for row in rows]
 
@@ -183,7 +197,7 @@ async def test_linked_member_ping_precedes_review_and_only_allows_that_user(sequ
     guild = SimpleNamespace(fetch_member=AsyncMock(return_value=member))
     fake_bot.get_guild = lambda _: guild
     channel = SimpleNamespace(send=AsyncMock())
-    assert await year_end.send_sequence(fake_bot, 999, channel, 2026) == 25
+    assert await year_end.send_sequence(fake_bot, 999, channel, 2026) == 27
     calls = channel.send.call_args_list
     assert calls[0].args == ("<@123>",)
     mentions = calls[0].kwargs["allowed_mentions"].to_dict()
@@ -191,7 +205,7 @@ async def test_linked_member_ping_precedes_review_and_only_allows_that_user(sequ
     assert calls[0].kwargs["allowed_mentions"].replied_user is False
     assert calls[1].kwargs["file"].filename == "review-u0.png"
     guild.fetch_member.assert_awaited_once_with(123)
-    assert len(calls) == 26
+    assert len(calls) == 28
 
 
 @pytest.mark.parametrize("status", [404, 403, 503])
@@ -202,7 +216,7 @@ async def test_unconfirmed_members_receive_review_without_ping(sequence, fake_bo
     fake_bot.get_guild = lambda _: SimpleNamespace(fetch_member=AsyncMock(side_effect=error))
     channel = SimpleNamespace(send=AsyncMock())
     await year_end.send_sequence(fake_bot, 999, channel, 2026)
-    assert len(channel.send.call_args_list) == 25
+    assert len(channel.send.call_args_list) == 27
     assert all("file" in call.kwargs for call in channel.send.call_args_list)
     assert channel.send.call_args_list[0].kwargs["file"].filename == "review-u0.png"
 
@@ -216,7 +230,7 @@ async def test_retry_failed_card_does_not_repeat_successful_ping(sequence, fake_
     progress = config_store.get_guild_alert(999, "yearly")["year_end_progress"]
     assert progress["sent"] == ["ping-review-u0"]
     channel.send = AsyncMock()
-    assert await year_end.send_sequence(fake_bot, 999, channel, 2026, checkpoint=True) == 25
+    assert await year_end.send_sequence(fake_bot, 999, channel, 2026, checkpoint=True) == 27
     assert all("file" in call.kwargs for call in channel.send.call_args_list)
     assert channel.send.call_args_list[0].kwargs["file"].filename == "review-u0.png"
 
@@ -240,10 +254,10 @@ async def test_automatic_sequence_routes_reviews_and_pings_to_log_channel(sequen
     log_channel = SimpleNamespace(send=AsyncMock())
     alert_channel = SimpleNamespace(send=AsyncMock())
     assert await year_end.send_sequence(fake_bot, 999, alert_channel, 2026,
-                                       checkpoint=True, review_channel=log_channel) == 25
+                                       checkpoint=True, review_channel=log_channel) == 27
     assert log_channel.send.call_args_list[0].args == ("<@123>",)
     assert [c.kwargs["file"].filename for c in log_channel.send.call_args_list[1:]] == [f"review-u{i}.png" for i in range(22)]
-    assert [c.kwargs["file"].filename for c in alert_channel.send.call_args_list] == ["standings-1.png", "standings-2.png", "podium.png"]
+    assert [c.kwargs["file"].filename for c in alert_channel.send.call_args_list] == ["standings-1.png", "standings-2.png", "standings-3.png", "standings-4.png", "podium.png"]
 
 
 async def test_scheduler_resolves_log_channel_even_when_polling_disabled(monkeypatch, fake_bot):

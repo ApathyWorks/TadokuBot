@@ -78,7 +78,7 @@ The year-end sequence runs before other due alerts, in this order:
    (description and contest points), longest streak of consecutive UTC logging dates,
    most-logged title and its unit totals, and favorite media category plus counts.
 2. **All participants** in the selected contest's cumulative leaderboard, including
-   unlinked and departed members, split into readable cards of 20. Scores come directly
+   unlinked and departed members, split into preview-sized cards of six. Scores come directly
    from that contest's leaderboard; no other contest's points are added.
 3. A large first-to-third podium with gold, silver, and bronze trim, Discord avatars,
    names, and points logged during the year that just ended in the selected contest.
@@ -203,8 +203,13 @@ Weekly, monthly, and year-end ranking images share this midnight style, annual
 accent border, and rounded rows with gold/silver/bronze trim for top-three ranks.
 Closed-period recaps use the color for the year their reporting window ended in;
 year-end standings, podiums, and personal reviews use the year being celebrated.
-Ranking calculations, ties, weekly awards, notes, pagination, and delivery rules
-are unchanged by the visual theme.
+Ranking calculations, ties, weekly awards, notes, and channel routing are unchanged.
+For chat previews, ranking images show at most six entries each (three on the
+first weekly-award page to leave room for top titles). All ranked entries remain
+included, and existing year-end checkpoints retain their original page boundaries.
+Cards use larger, brighter secondary text and inset borders on a solid dark margin
+so Discord's thumbnail resizing does not clip their outlines. Log titles omit URLs
+from the image; the original links are still posted below the card.
 
 The card is drawn with Pillow, including the material title (often Japanese) — the Docker image
 installs `fonts-dejavu-core` and `fonts-noto-cjk` so both Latin and CJK render (a built-in font is

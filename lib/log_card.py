@@ -10,7 +10,7 @@ from lib.profile_card import _font, _oneline, _circular_avatar, _format_count
 
 WIDTH, HEIGHT, SCALE = 1280, 656, 2
 INK = (241, 245, 249)
-MUTED = (150, 164, 183)
+MUTED = (185, 197, 213)
 BORDER = (48, 61, 78)
 MINT = (126, 230, 199)
 # Stable ten-year cycle: changing the order would recolor earned history.
@@ -129,15 +129,15 @@ def render(display_name, subtitle, avatar_bytes, characters, pages, comic_pages,
     if _decode(avatar_bytes) is None:
         initial = (_oneline(display_name) or "?")[0].upper()
         draw.text((82*S, 70*S), initial, font=font(30, True), fill=INK, anchor="mm")
-    text(144, 32, display_name, 36, bold=True, width=845)
-    text(144, 82, subtitle, 19, MUTED, width=1040)
-    box((1064, 34, 1236, 72), (31, 49, 57), radius=19)
+    text(144, 32, display_name, 36, bold=True, width=760)
+    text(144, 82, subtitle, 26, MUTED, width=1040)
+    box((946, 28, 1236, 78), (31, 49, 57), radius=19)
     date_label = card_date.isoformat() + " UTC"
-    date_face = font(12, True)
+    date_face = font(22, True)
     # Center the complete dot + gap + text group using the visible glyph bounds.
     left, top, right, bottom = draw.textbbox((0, 0), date_label, font=date_face)
     group_width = 6*S + 9*S + right - left
-    group_x = 1150*S - group_width / 2
+    group_x = 1091*S - group_width / 2
     center_y = 53*S
     draw.ellipse((group_x, center_y-3*S, group_x+6*S, center_y+3*S), fill=accent)
     draw.text((group_x+15*S-left, center_y-(bottom-top)/2-top),
@@ -146,12 +146,13 @@ def render(display_name, subtitle, avatar_bytes, characters, pages, comic_pages,
 
     content_width = 850 if poster is not None else 1192
     # Activity and original tags retain their own readable line above the title.
-    text(44, 165, (activity or "NEW ENTRY").upper(), 16, accent, True, content_width)
+    text(44, 165, (activity or "NEW ENTRY").upper(), 24, accent, True, content_width)
     if tags:
-        offset = draw.textlength((activity or "NEW ENTRY").upper(), font=font(16, True)) / S + 28
-        text(44 + offset, 165, tags, 16, MUTED, width=content_width-offset)
+        offset = draw.textlength((activity or "NEW ENTRY").upper(), font=font(24, True)) / S + 28
+        text(44 + offset, 165, tags, 24, MUTED, width=content_width-offset)
     title_face = font(48, True)
-    lines = title_lines(draw, title, title_face, content_width)
+    display_title = re.sub(r"https?://\S+", "", title or "").strip()
+    lines = title_lines(draw, display_title, title_face, content_width)
     title_y = 243 if len(lines) == 1 else 212
     for i, title_line in enumerate(lines):
         draw.text((44*S, (title_y + i*65)*S), title_line, font=title_face, fill=INK, anchor="lt")
@@ -159,7 +160,7 @@ def render(display_name, subtitle, avatar_bytes, characters, pages, comic_pages,
     # Points are the focal number; quantity is kept as-is (including tracked time).
     line((44, 365, 44 + content_width, 365))
     if points:
-        text(44, 393, "POINTS EARNED", 12, MUTED, True, 260)
+        text(44, 393, "POINTS EARNED", 22, MUTED, True, 260)
         point_size = 56
         while point_size > 24 and draw.textlength(points, font=font(point_size, True)) > 275*S:
             point_size -= 2
@@ -168,7 +169,7 @@ def render(display_name, subtitle, avatar_bytes, characters, pages, comic_pages,
         line((322, 399, 322, 478))
     else:
         detail_x = 44
-    text(detail_x, 393, "THIS SESSION", 12, MUTED, True, content_width-(detail_x-44))
+    text(detail_x, 393, "THIS SESSION", 22, MUTED, True, content_width-(detail_x-44))
     detail_width = content_width-(detail_x-44)
     for i, detail in enumerate(title_lines(draw, quantity or activity or "—", font(25, True), detail_width)):
         text(detail_x, 425+i*34, detail, 25, INK, True, detail_width)
@@ -195,18 +196,18 @@ def render(display_name, subtitle, avatar_bytes, characters, pages, comic_pages,
         x = 54 + 306*i
         if i:
             line((x-26, 550, x-26, 604), (48, 61, 78))
-        text(x, 546, label, 12, MUTED, True, 245)
+        text(x, 546, label, 22, MUTED, True, 245)
         size = 32
         while size > 14 and draw.textlength(value, font=font(size, True)) > 250*S:
             size -= 1
         text(x, 572, value, size, INK, True, 250)
 
     if years:
-        text(44, 648, "PARTICIPATION", 11, MUTED, True)
+        text(44, 648, "PARTICIPATION", 20, MUTED, True)
         for i, year in enumerate(years):
             x, y = 44 + (i % 13)*92, 674 + (i // 13)*44
             box((x, y, x+80, y+32), year_color(year), radius=7)
-            draw.text(((x+40)*S, (y+16)*S), str(year), font=font(16, True),
+            draw.text(((x+40)*S, (y+16)*S), str(year), font=font(24, True),
                       fill=(15, 24, 34), anchor="mm")
 
     mask = Image.new("L", image.size, 0)
@@ -215,5 +216,6 @@ def render(display_name, subtitle, avatar_bytes, characters, pages, comic_pages,
     box((.5, .5, WIDTH-.5, height-.5), None, accent, 30, width=3)
     image = image.resize((WIDTH, height), Image.Resampling.LANCZOS)
     result = io.BytesIO()
-    image.save(result, format="PNG")
+    from lib.card_preview import finish
+    finish(image, accent).save(result, format="PNG")
     return result.getvalue()

@@ -31,7 +31,7 @@ MARGIN = 40
 # card reads comfortably (and doesn't glare) in a Discord channel.
 BG = (30, 31, 38)
 INK = (236, 237, 242)
-INK_SOFT = (150, 152, 166)
+INK_SOFT = (185, 197, 213)
 HAIRLINE = (56, 58, 68)
 PANEL_BG = (40, 42, 51)
 ACCENT = (150, 128, 226)
@@ -137,7 +137,7 @@ def _draw_stat(draw: ImageDraw.ImageDraw, box, label: str, value: str) -> None:
     """
     x0, y0, x1, y1 = box
     draw.rounded_rectangle(box, radius=14 * SCALE, fill=PANEL_BG, outline=HAIRLINE, width=SCALE)
-    draw.text((x0 + 18 * SCALE, y0 + 22 * SCALE), label.upper(), font=_font(13 * SCALE, bold=True), fill=INK_SOFT)
+    draw.text((x0 + 18 * SCALE, y0 + 22 * SCALE), _truncate(draw, label.upper(), _font(18 * SCALE, True), x1-x0-24*SCALE), font=_font(18 * SCALE, bold=True), fill=INK_SOFT)
     draw.text((x0 + 18 * SCALE, y0 + 48 * SCALE), value, font=_font(28 * SCALE, bold=True), fill=INK)
 
 
@@ -251,7 +251,8 @@ def _render(
     # Downsample for antialiasing, flatten onto transparency-friendly RGBA PNG.
     img = img.resize((card_w, H), Image.LANCZOS)
     buffer = io.BytesIO()
-    img.save(buffer, format="PNG")
+    from lib.card_preview import finish
+    finish(img, ACCENT).save(buffer, format="PNG")
     return buffer.getvalue()
 
 
