@@ -53,21 +53,16 @@ def _period_key(kind: str, now: datetime) -> list[int]:
     return [now.year, now.month]
 
 
-def _window_for(kind: str, now: datetime) -> tuple[datetime, Optional[datetime], str, str]:
-    """Return ``(cutoff, until, title_suffix, window_phrase)`` for a wrap-up.
-
-    Weekly mirrors ``/weeklyleaderboard``: the rolling last 7 days ending now,
-    open-ended at the top. Monthly summarises the *previous* calendar month --
-    the one that just ended -- since the alert fires on the 1st of the new month.
-    """
+def _window_for(kind: str, now: datetime) -> tuple[datetime, datetime, str, str]:
+    """Use the last complete UTC week or month, even on a late retry."""
+    now = now.astimezone(timezone.utc)
     if kind == "weekly":
-        cutoff = now - timedelta(days=leaderboard.WEEKLY_WINDOW_DAYS)
-        return (
-            cutoff,
-            None,
-            f"last {leaderboard.WEEKLY_WINDOW_DAYS} days",
-            f"the last {leaderboard.WEEKLY_WINDOW_DAYS} days",
-        )
+        monday = now.date() - timedelta(days=now.weekday())
+        until = datetime.combine(monday, time.min, tzinfo=timezone.utc)
+        cutoff = until - timedelta(weeks=1)
+        sunday = until - timedelta(days=1)
+        label = f"{cutoff:%d %b %Y} – {sunday:%d %b %Y}"
+        return cutoff, until, label, "the week"
     # Monthly: the month before the one ``now`` sits in.
     prev_year, prev_month = (now.year - 1, 12) if now.month == 1 else (now.year, now.month - 1)
     cutoff = datetime(prev_year, prev_month, 1, tzinfo=timezone.utc)
@@ -178,6 +173,7 @@ class Alerts(commands.Cog):
                 title_suffix=title_suffix,
                 window_phrase=window_phrase,
                 exclude_backlog=True,  # weekly and monthly recaps
+                logger_of_week=kind == "weekly",
             )
         except tadoku.TadokuAPIError:
             # Transient (or contest gone): don't advance last_period, so we retry.
@@ -270,7 +266,7 @@ class Alerts(commands.Cog):
         self._set_all_alerts(interaction.guild_id, enabled=True, channel_id=target.id)
         await interaction.response.send_message(
             f"✅ Alerts are **on** in {target.mention}: "
-            "weekly wrap-up (Mondays), the monthly wrap-up (the 1st), and the year-end recap "
+            "Logger of the Week and standings (Mondays), the monthly wrap-up (the 1st), and the year-end recap "
             "(Jan 1), all at 00:00 UTC — tadoku.app's own day boundary.",
             ephemeral=True,
         )
@@ -291,7 +287,7 @@ class Alerts(commands.Cog):
         if settings["enabled"] and settings["channel_id"]:
             await interaction.response.send_message(
                 f"Alerts are **on**, posting to <#{settings['channel_id']}> "
-                "(weekly, monthly and year-end).",
+                "(Logger of the Week, weekly standings, monthly and year-end).",
                 ephemeral=True,
             )
         else:

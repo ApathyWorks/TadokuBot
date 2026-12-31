@@ -21,6 +21,7 @@ cascade (reused from ``lib.profile_card``) prefers a CJK-capable face.
 import asyncio
 import io
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Optional
 
 from PIL import Image, ImageChops, ImageDraw
@@ -77,6 +78,8 @@ class LeaderboardCard:
     note_title: Optional[str] = None
     note_body: Optional[str] = None
     accent: str = "purple"
+    # None for ordinary rankings. Joint weekly winners share the heading only.
+    weekly_titles: list[tuple[str, Decimal]] | None = None
 
 
 def _wrap(draw: ImageDraw.ImageDraw, text: str, font, max_width: float) -> list[str]:
@@ -124,12 +127,21 @@ def _render(card: LeaderboardCard) -> bytes:
     # subtitle, divider) takes more vertical room when a subtitle is shown. --
     divider_y = MARGIN + (78 if card.subtitle else 40)
     y = divider_y + 6  # rows start just below the divider
+    # Keep the winners in their ranked rows so their avatars and totals appear once.
+    titles = card.weekly_titles
+    winners = sum(e["rank"] == 1 for e in card.entries) if titles is not None else 0
+    if winners:
+        y += 30
     rows = []  # (entry, y0, row_h, is_top)
     for entry in card.entries:
         is_top = entry["rank"] <= 3
         row_h = TOP_ROW_H if is_top else ROW_H
         rows.append((entry, y, row_h, is_top))
         y += row_h + ROW_GAP
+        if len(rows) == winners:
+            titles_y = y + (28 if titles else 0)
+            award_bottom = titles_y + 30 * len(titles or []) + 8
+            y = award_bottom + 12
 
     y += 8  # gap under the list
 
@@ -169,6 +181,22 @@ def _render(card: LeaderboardCard) -> bytes:
 
     avatar_cx = content_x + BADGE_W + AV_GAP + AV_COL / 2
     name_x = content_x + BADGE_W + AV_GAP + AV_COL + AV_GAP
+    if winners:
+        heading = "LOGGERS OF THE WEEK" if card.entries[0]["is_tie"] else "LOGGER OF THE WEEK"
+        draw.text((content_x * S, (divider_y + 12) * S), heading,
+                  font=note_title_font, fill=GOLD, anchor="la")
+        if titles:
+            draw.text((name_x * S, (titles_y - 28) * S), "TOP TITLES",
+                      font=note_title_font, fill=INK_SOFT, anchor="la")
+        for i, (title, points) in enumerate(titles or []):
+            mid = (titles_y + 12 + i * 30) * S
+            score = f"{points:.1f}"
+            limit = (right - name_x - 20) * S - draw.textlength(score, font=note_body_font)
+            draw.text((name_x * S, mid), _truncate(draw, _oneline(title), note_body_font, limit),
+                      font=note_body_font, fill=INK_SOFT, anchor="lm")
+            draw.text((right * S, mid), score, font=note_body_font, fill=INK_SOFT, anchor="rm")
+        draw.line((content_x * S, award_bottom * S, right * S, award_bottom * S), fill=HAIRLINE, width=S)
+
     for entry, y0, row_h, is_top in rows:
         mid = (y0 + row_h / 2) * S
         name_font = top_name_font if is_top else row_name_font

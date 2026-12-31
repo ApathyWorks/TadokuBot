@@ -20,6 +20,7 @@ in that command's window.
 
 import io
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from typing import AsyncIterator, Optional
 
 import discord
@@ -188,6 +189,7 @@ async def _tally_scores_since(
     until: datetime | None = None,
     *,
     exclude_backlog: bool = False,
+    titles_by_user: dict | None = None,
 ) -> dict[str, list]:
     """Sum each participant's log scores in the window ``[cutoff, until)``.
 
@@ -195,6 +197,7 @@ async def _tally_scores_since(
     ``{user_id: [display_name, total_score]}``; the display name is taken from
     each user's newest log in the window (the first one counted).
     ``exclude_backlog`` omits backlog-tagged logs for weekly/monthly leaderboards.
+    When supplied, fill ``titles_by_user`` in this same pass for the weekly award.
     """
     totals: dict[str, list] = {}
     async for log in _logs_in_window(bot, contest_id, cutoff, until):
@@ -203,8 +206,14 @@ async def _tally_scores_since(
         uid = log["user_id"]
         if uid not in totals:
             # First (newest) log for this user sets the display name.
-            totals[uid] = [log.get("user_display_name", "Unknown"), 0.0]
-        totals[uid][1] += log["score"]
+            totals[uid] = [log.get("user_display_name", "Unknown"), 0]
+        # Preserve ties across different combinations of decimal log scores.
+        points = Decimal(str(log["score"]))
+        totals[uid][1] += points
+        if titles_by_user is not None:
+            titles = titles_by_user.setdefault(uid, {})
+            title = _log_title(log)
+            titles.setdefault(title.casefold(), [title, 0])[1] += points
     return totals
 
 
@@ -254,14 +263,16 @@ def _rank_by_score(totals: dict[str, list]) -> list[dict]:
     Each entry mirrors the leaderboard API shape
     (``rank``/``user_display_name``/``score``/``is_tie``) so rendering is uniform.
     """
-    rows = sorted(totals.values(), key=lambda r: r[1], reverse=True)
-    scores = [total for _, total in rows]
+    rows = sorted(totals.items(), key=lambda item: item[1][1], reverse=True)
     ranked = []
-    for name, total in rows:
-        rank = 1 + sum(1 for s in scores if s > total)
-        is_tie = scores.count(total) > 1
+    for position, (uid, (name, total)) in enumerate(rows, start=1):
+        if ranked and total == ranked[-1]["score"]:
+            ranked[-1]["is_tie"] = True
+            rank = ranked[-1]["rank"]
+        else:
+            rank = position
         ranked.append(
-            {"rank": rank, "user_display_name": name, "score": total, "is_tie": is_tie}
+            {"user_id": uid, "rank": rank, "user_display_name": name, "score": total, "is_tie": rank != position}
         )
     return ranked
 
@@ -494,6 +505,7 @@ async def build_period_leaderboard_card(
     title_suffix: str,
     window_phrase: str,
     exclude_backlog: bool = False,
+    logger_of_week: bool = False,
 ) -> tuple[dict, Optional[leaderboard_card.LeaderboardCard]]:
     """Resolve the guild's contest and build a period ranking card.
 
@@ -505,7 +517,8 @@ async def build_period_leaderboard_card(
     the window in the title; ``window_phrase`` is the prose form used in the footer
     and the shame heading. ``until`` bounds the top of the window (``None`` =
     open-ended up to now).
-    Weekly and monthly leaderboard callers set ``exclude_backlog``.
+    Weekly and monthly leaderboard callers set ``exclude_backlog``. Only the
+    scheduled weekly alert sets ``logger_of_week`` and skips non-positive weeks.
 
     Returns ``(contest, card)``. ``card`` is ``None`` when nobody logged anything
     in the window, leaving it to the caller to show an "empty" message (the
@@ -513,15 +526,26 @@ async def build_period_leaderboard_card(
     ``tadoku.TadokuAPIError`` if resolving the contest or tallying logs fails.
     """
     contest = await _resolve_contest(bot, guild_id)
+    titles_by_user = {} if logger_of_week else None
     totals = await _tally_scores_since(
-        bot, contest["id"], cutoff, until=until, exclude_backlog=exclude_backlog
+        bot, contest["id"], cutoff, until=until, exclude_backlog=exclude_backlog,
+        titles_by_user=titles_by_user,
     )
     departed = await departed_names(bot, guild_id)
     totals = {uid: row for uid, row in totals.items() if _normalize_name(row[0]) not in departed}
 
     ranked = _rank_by_score(totals)
-    if not ranked:
+    if not ranked or (logger_of_week and ranked[0]["score"] <= 0):
         return contest, None
+
+    weekly_titles = None
+    if titles_by_user is not None:
+        leader = ranked[0]
+        weekly_titles = []
+        if not leader["is_tie"]:
+            titles = titles_by_user[leader["user_id"]].values()
+            top = sorted(titles, key=lambda row: (-row[1], row[0].casefold()))[:3]
+            weekly_titles = [(name, points) for name, points in top]
 
     # When enabled for this server (on by default), add a call to shame: everyone
     # with contest points overall who logged nothing in the window.
@@ -550,7 +574,7 @@ async def build_period_leaderboard_card(
         footer=f"Top {shown} of {len(ranked)} · points logged in {window_phrase}",
         note_title=note_title,
         note_body=note_body,
-        accent="purple",
+        weekly_titles=weekly_titles,
     )
     return contest, card
 

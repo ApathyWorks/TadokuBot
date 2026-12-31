@@ -102,14 +102,14 @@ def test_period_key_yearly_uses_year():
     assert alerts_cog._period_key("yearly", now) == [2026]
 
 
-def test_window_for_weekly_is_rolling_last_seven_days():
+def test_window_for_weekly_is_previous_complete_week():
     now = datetime(2026, 7, 8, tzinfo=timezone.utc)
     cutoff, until, title, phrase = alerts_cog._window_for("weekly", now)
 
-    assert cutoff == now - timedelta(days=leaderboard_cog.WEEKLY_WINDOW_DAYS)
-    assert until is None
-    assert title == "last 7 days"
-    assert phrase == "the last 7 days"
+    assert cutoff == datetime(2026, 6, 29, tzinfo=timezone.utc)
+    assert until == datetime(2026, 7, 6, tzinfo=timezone.utc)
+    assert title == "29 Jun 2026 – 05 Jul 2026"
+    assert phrase == "the week"
 
 
 def test_window_for_monthly_is_the_previous_month():
@@ -251,10 +251,12 @@ async def test_maybe_post_weekly_posts_when_period_advanced(patched_card):
     channel.send.assert_awaited_once()
     assert isinstance(channel.send.await_args.kwargs["file"], discord.File)
     assert config_store.get_guild_alert(999, "weekly")["last_period"] == alerts_cog._period_key("weekly", now)
-    # Weekly window: rolling last 7 days, open-ended.
+    # Scheduled weekly posts cover the previous complete UTC week.
     bkwargs = patched_card.await_args.kwargs
-    assert bkwargs["until"] is None
-    assert bkwargs["title_suffix"] == "last 7 days"
+    assert bkwargs["cutoff"] == datetime(2026, 6, 29, tzinfo=timezone.utc)
+    assert bkwargs["until"] == datetime(2026, 7, 6, tzinfo=timezone.utc)
+    assert bkwargs["title_suffix"] == "29 Jun 2026 – 05 Jul 2026"
+    assert bkwargs["logger_of_week"] is True
     assert bkwargs["exclude_backlog"] is True
 
 
@@ -298,6 +300,7 @@ async def test_maybe_post_monthly_posts_previous_month(patched_card):
     assert bkwargs["cutoff"] == datetime(2026, 6, 1, tzinfo=timezone.utc)
     assert bkwargs["until"] == datetime(2026, 7, 1, tzinfo=timezone.utc)
     assert bkwargs["title_suffix"] == "June 2026"
+    assert bkwargs["logger_of_week"] is False
     assert bkwargs["exclude_backlog"] is True
     assert config_store.get_guild_alert(999, "monthly")["last_period"] == [2026, 7]
 

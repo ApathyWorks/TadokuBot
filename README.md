@@ -52,9 +52,18 @@ All boundaries use **UTC**. The scheduler checks on the hour.
 
 | Alert | When | Content |
 | --- | --- | --- |
-| Weekly | Monday 00:00 | Last-seven-days leaderboard. |
+| Weekly | Monday 00:00 | Previous complete Monday–Sunday leaderboard with Logger of the Week. |
 | Monthly | The 1st, 00:00 | The previous calendar month's leaderboard. |
 | Year-end | January 1, 00:00 | Year-in-review cards, complete final standings, then the top-three podium. |
+
+The automatic Monday leaderboard includes **Logger of the Week**, based on total
+qualifying contest points during the previous Monday–Sunday (UTC). The winner's
+avatar and points appear in their ranked row, followed by their three highest-scoring
+titles. Equal totals share first place; tied winners share the heading without a
+title breakdown. Backlog/deleted logs and confirmed departed linked members are
+excluded. Weeks without a positive score produce no card. A delayed post within the
+week uses the same completed week. `/weeklyleaderboard` and `/weeklycard` keep their
+rolling seven-day windows and do not show the weekly award.
 
 Automatic year-end reviews and their pings go to the log channel configured with
 `/log on channel:#channel`; final standings and the podium go to the alerts channel.

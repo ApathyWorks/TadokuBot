@@ -891,7 +891,7 @@ async def test_monthly_command_tallies_from_start_of_month(fake_bot, monkeypatch
     # 00:00:00 UTC and until is the 1st of next month.
     captured = {}
 
-    async def fake_tally(bot, contest_id, cutoff, until=None, *, exclude_backlog=False):
+    async def fake_tally(bot, contest_id, cutoff, until=None, *, exclude_backlog=False, titles_by_user=None):
         captured["cutoff"] = cutoff
         captured["until"] = until
         return {"u1": ["ruby", 5.0]}
@@ -916,7 +916,7 @@ async def test_monthly_command_tallies_from_start_of_month(fake_bot, monkeypatch
 async def test_monthly_command_uses_explicit_month_and_year(fake_bot, monkeypatch):
     captured = {}
 
-    async def fake_tally(bot, contest_id, cutoff, until=None, *, exclude_backlog=False):
+    async def fake_tally(bot, contest_id, cutoff, until=None, *, exclude_backlog=False, titles_by_user=None):
         captured["cutoff"] = cutoff
         captured["until"] = until
         return {"u1": ["ruby", 5.0]}
@@ -939,7 +939,7 @@ async def test_monthly_command_uses_explicit_month_and_year(fake_bot, monkeypatc
 async def test_monthly_command_defaults_year_to_current_when_only_month_given(fake_bot, monkeypatch):
     captured = {}
 
-    async def fake_tally(bot, contest_id, cutoff, until=None, *, exclude_backlog=False):
+    async def fake_tally(bot, contest_id, cutoff, until=None, *, exclude_backlog=False, titles_by_user=None):
         captured["cutoff"] = cutoff
         return {"u1": ["ruby", 5.0]}
 
@@ -958,7 +958,7 @@ async def test_monthly_command_defaults_year_to_current_when_only_month_given(fa
 async def test_monthly_command_december_until_rolls_into_next_year(fake_bot, monkeypatch):
     captured = {}
 
-    async def fake_tally(bot, contest_id, cutoff, until=None, *, exclude_backlog=False):
+    async def fake_tally(bot, contest_id, cutoff, until=None, *, exclude_backlog=False, titles_by_user=None):
         captured["until"] = until
         return {"u1": ["ruby", 5.0]}
 
@@ -1067,6 +1067,7 @@ async def test_yearend_card_renders_standings_with_podium_congrats(fake_bot):
     assert contest == LATEST_OFFICIAL
     assert card.title == "2026 Round 4" and card.subtitle == "Final Standings"
     assert card.accent == "gold"
+    assert card.weekly_titles is None
     # Full standings in the ranked entries.
     names = [e["name"] for e in card.entries]
     assert names == ["ruby", "ryun", "anja"]
