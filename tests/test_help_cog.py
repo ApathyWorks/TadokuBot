@@ -59,7 +59,7 @@ async def test_tadokutag_replies_with_tag_guide_embed(fake_bot):
 
 def test_admin_commands_are_the_manage_server_ones():
     admin_names = {n.lstrip("/").split()[0] for n, _ in help_cog.ADMIN_COMMANDS}
-    assert admin_names == {"set_contest", "shame", "alerts", "log", "autoclaim", "eoytest", "claimfor"}
+    assert admin_names == {"set_contest", "set_second_contest", "shame", "alerts", "log", "autoclaim", "eoytest", "claimfor"}
 
 
 async def test_help_catalogue_covers_every_registered_command(monkeypatch):

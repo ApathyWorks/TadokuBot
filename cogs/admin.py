@@ -139,6 +139,30 @@ class Admin(commands.Cog):
             f"✅ This server's `/leaderboard` now shows **{contest_detail['title']}**."
         )
 
+    @app_commands.command(name="set_second_contest", description="Follow a second contest for output, creative work and study.")
+    @app_commands.describe(contest="Start typing a contest name to search.")
+    @app_commands.autocomplete(contest=_contest_autocomplete)
+    @app_commands.guild_only()
+    @is_admin()
+    async def set_second_contest(self, interaction: discord.Interaction, contest: str):
+        await interaction.response.defer(ephemeral=True)
+        gid = interaction.guild_id
+        try:
+            board = await tadoku.get_contest(self.bot.session, contest)
+            pin = config_store.get_guild_contest(gid)
+            primary = pin["contest_id"] if pin else (await tadoku.get_latest_official_contest(self.bot.session))["id"]
+        except tadoku.TadokuAPIError:
+            await interaction.followup.send("Couldn't verify the contests on Tadoku. Please try again.")
+            return
+        if board["id"] == primary:
+            await interaction.followup.send("Choose a different contest from the main board.")
+            return
+        config_store.set_second_contest(gid, board["id"], board["title"])
+        await interaction.followup.send(
+            f"Second contest set to **{board['title']}**. New logs will appear in red "
+            "in the shared log channel when the feed is enabled with `/log on`."
+        )
+
     @app_commands.command(
         name="current_contest",
         description="Show which tadoku.app contest this server's /leaderboard is currently set to.",
@@ -156,6 +180,9 @@ class Admin(commands.Cog):
             f"\nScheduled for {year}: **{entry['contest_title']}**."
             for year, entry in sorted(scheduled.items())
         )
+        second = config_store.get_second_contest(interaction.guild_id)
+        if second:
+            schedule_text += f"\nSecond contest: **{second['title']}**."
         if configured:
             # A contest is pinned -- name it (title comes straight from the store,
             # no API call needed).
@@ -168,7 +195,7 @@ class Admin(commands.Cog):
             # Nothing pinned -- explain the latest-official fallback.
             await interaction.response.send_message(
                 "No contest configured for this server yet — `/leaderboard` falls back to the "
-                "latest official tadoku.app contest. Use `/set_contest` to pick a specific one.",
+                "latest official tadoku.app contest. Use `/set_contest` to pick a specific one." + schedule_text,
                 ephemeral=True,
             )
 

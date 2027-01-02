@@ -72,7 +72,7 @@ def log_parts(line):
     if parts and re.fullmatch(r"\+?-?\d+(?:\.\d+)? pts", parts[-1]):
         points = parts.pop().removesuffix(" pts")
     tags = parts.pop(0) if parts and parts[0].startswith("#") else ""
-    activity = parts.pop(0) if parts and parts[0].casefold() in {"reading", "listening", "speaking", "study"} else ""
+    activity = parts.pop(0) if parts and parts[0].casefold() in {"reading", "listening", "speaking", "study", "writing"} else ""
     return activity, tags, " · ".join(parts), points
 
 
@@ -88,7 +88,8 @@ def _decode(data):
 
 def render(display_name, subtitle, avatar_bytes, characters, pages, comic_pages,
            listening_hours, this_log, title, poster_bytes,
-           participation_years=(), card_year=None, card_date=None):
+           participation_years=(), card_year=None, card_date=None, *,
+           accent_override=None, custom_stats=None, writing=""):
     S = SCALE
     card_date = card_date if card_date is not None else datetime.now(timezone.utc).date()
     card_year = card_year if card_year is not None else card_date.year
@@ -96,7 +97,9 @@ def render(display_name, subtitle, avatar_bytes, characters, pages, comic_pages,
     badge_rows = (len(years) + 12) // 13
     height = HEIGHT + (28 + badge_rows * 44 if years else 0)
     activity, tags, quantity, points = log_parts(this_log)
-    accent = year_color(card_year)
+    accent = accent_override or year_color(card_year)
+    if writing:
+        height += 56
     poster = _decode(poster_bytes)
 
     # A quiet midnight gradient with a soft trace of the material's own colors.
@@ -190,7 +193,7 @@ def render(display_name, subtitle, avatar_bytes, characters, pages, comic_pages,
 
     # One coherent strip of totals, with ample room for every metric.
     box((28, 526, 1252, 628), (23, 33, 46), (43, 55, 72), 20)
-    stats = [("CHARACTERS", _format_count(characters)), ("PAGES", _format_count(pages)),
+    stats = custom_stats or [("CHARACTERS", _format_count(characters)), ("PAGES", _format_count(pages)),
              ("COMIC PAGES", _format_count(comic_pages)), ("LISTENING", f"{listening_hours:,.1f}h")]
     for i, (label, value) in enumerate(stats):
         x = 54 + 306*i
@@ -201,6 +204,10 @@ def render(display_name, subtitle, avatar_bytes, characters, pages, comic_pages,
         while size > 14 and draw.textlength(value, font=font(size, True)) > 250*S:
             size -= 1
         text(x, 572, value, size, INK, True, 250)
+
+    if writing:
+        text(44, 648, "WRITING", 22, accent, True)
+        text(188, 648, writing, 24, INK, True, 1048)
 
     if years:
         text(44, 648, "PARTICIPATION", 20, MUTED, True)

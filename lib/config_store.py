@@ -235,6 +235,32 @@ def guilds_with_alerts() -> list[int]:
 _LOGFEED_FIELDS = {"enabled", "channel_id", "rank_snapshot", "stream"}
 
 
+def get_second_contest(guild_id: int) -> dict | None:
+    return (_read().get(str(guild_id)) or {}).get("second_contest")
+
+
+def set_second_contest(guild_id: int, contest_id: str, title: str) -> None:
+    data = _read()
+    guild = data.setdefault(str(guild_id), {})
+    previous = guild.get("second_contest", {})
+    guild["second_contest"] = {
+        "id": contest_id, "title": title,
+        "stream": previous.get("stream") if previous.get("id") == contest_id else None,
+    }
+    _write(data)
+
+
+def save_stream(guild_id: int, stream: dict, second: bool) -> None:
+    if not second:
+        set_guild_logfeed(guild_id, stream=stream)
+        return
+    data = _read()
+    board = data[str(guild_id)].get("second_contest")
+    if board and board["id"] == stream["contest_id"]:
+        board["stream"] = stream
+        _write(data)
+
+
 def get_guild_logfeed(guild_id: int) -> dict:
     """Return a guild's live-log-feed settings, defaulting every key.
 
@@ -285,7 +311,11 @@ def set_guild_logfeed(guild_id: int, **fields) -> None:
         raise ValueError(f"unknown logfeed field(s): {sorted(unknown)}")
     data = _read()
     entry = data.get(str(guild_id), {})
-    entry.setdefault("logfeed", {}).update(fields)
+    feed = entry.setdefault("logfeed", {})
+    board = entry.get("second_contest")
+    if fields.get("enabled") and not feed.get("enabled") and board and board.get("stream"):
+        board["stream"]["cursor"] = None
+    feed.update(fields)
     data[str(guild_id)] = entry
     _write(data)
 

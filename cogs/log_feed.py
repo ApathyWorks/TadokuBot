@@ -49,6 +49,7 @@ import cogs.leaderboard as leaderboard
 import lib.config_store as config_store
 import lib.poster_client as poster_client
 import lib.profile_card as profile_card
+from lib import output_card
 import lib.rank_card as rank_card
 import lib.tadoku_client as tadoku
 from lib.permissions import is_admin
@@ -431,19 +432,28 @@ class LogFeed(commands.Cog):
         if not settings["enabled"] or not settings["channel_id"]:
             return
 
+        second = config_store.get_second_contest(guild_id)
+        primary_id = None
         try:
             contest = await leaderboard._resolve_contest(self.bot, guild_id)
+            primary_id = contest["id"]
+            await self._poll_board(guild_id, settings, contest, settings["stream"] or {})
         except tadoku.TadokuAPIError:
             _log.warning("Log feed for guild %s: tadoku.app lookup failed; will retry", guild_id)
-            return
+        except Exception:
+            if not second:
+                raise
+            _log.exception("Primary log feed failed for guild %s", guild_id)
+        if second and second["id"] != primary_id:
+            await self._poll_board(guild_id, settings, second, second["stream"] or {}, second=True)
 
-        stream = settings["stream"] or {}
+    async def _poll_board(self, guild_id, settings, contest, stream, *, second=False):
         same_contest = stream.get("contest_id") == contest["id"]
         if not same_contest or stream.get("cursor") is None:
             # A new contest starts with an empty message map; the old contest's
             # cards stay as they are.
             messages = stream.get("messages", {}) if same_contest else {}
-            await self._seed_stream(guild_id, contest["id"], messages)
+            await self._seed_stream(guild_id, contest["id"], messages, second=second)
             return
 
         # Claim map for this guild: a claimed logger gets the rendered profile
@@ -451,30 +461,38 @@ class LogFeed(commands.Cog):
         # caches memoise per-user avatar/stats lookups across a burst.
         claims = config_store.get_guild_claims(guild_id)
         avatar_cache: dict[int, Optional[bytes]] = {}
-        render = functools.partial(
-            self._message_for, contest=contest, claims=claims, avatar_cache=avatar_cache,
-            stats_cache={}, poster_cache={}, standing_cache={}, guild_id=guild_id,
-        )
+        if second:
+            render = functools.partial(
+                self._output_message, contest=contest, claims=claims, avatar_cache=avatar_cache,
+                stats_cache={}, standing_cache={},
+            )
+        else:
+            render = functools.partial(
+                self._message_for, contest=contest, claims=claims, avatar_cache=avatar_cache,
+                stats_cache={}, poster_cache={}, standing_cache={}, guild_id=guild_id,
+            )
         changed = await self._apply_events(
-            guild_id, settings["channel_id"], contest["id"], stream, render
+            guild_id, settings["channel_id"], contest["id"], stream, render, second=second
         )
+        if second:
+            return
 
         # After the logs, spotlight anyone those logs pushed up the leaderboard.
         await self._post_rank_changes(guild_id, contest, changed, settings, claims, avatar_cache)
 
-    async def _seed_stream(self, guild_id: int, contest_id: str, messages: dict) -> None:
+    async def _seed_stream(self, guild_id: int, contest_id: str, messages: dict, *, second=False) -> None:
         """Start following ``contest_id`` from its latest event (no backlog)."""
         try:
             page = await tadoku.get_contest_events(self.bot.session, contest_id, cursor="now")
         except tadoku.TadokuAPIError:
             _log.warning("Log feed for guild %s: couldn't start the event feed; will retry", guild_id)
             return
-        config_store.set_guild_logfeed(guild_id, stream={
+        config_store.save_stream(guild_id, {
             "contest_id": contest_id, "cursor": page["next_cursor"], "messages": messages,
-        })
+        }, second)
 
     async def _apply_events(
-        self, guild_id: int, channel_id: int, contest_id: str, stream: dict, render
+        self, guild_id: int, channel_id: int, contest_id: str, stream: dict, render, *, second=False
     ) -> list[dict]:
         """Apply the contest's events after ``stream``'s cursor, in feed order.
 
@@ -509,7 +527,7 @@ class LogFeed(commands.Cog):
                             # A card can succeed while its links fail. Save the
                             # card ID with the OLD cursor so retry edits it.
                             messages[log_id] = new_entry
-                            config_store.set_guild_logfeed(guild_id, stream=stream)
+                            config_store.save_stream(guild_id, stream, second)
 
                         synced = await self._sync_log(channel_id, entry, log, render, checkpoint)
                         if synced is None:
@@ -520,7 +538,7 @@ class LogFeed(commands.Cog):
                             messages[log_id] = synced
                             changed.append(log)
                     stream["cursor"] = event["id"]
-                    config_store.set_guild_logfeed(guild_id, stream=stream)
+                    config_store.save_stream(guild_id, stream, second)
                 if not page["has_more"]:
                     break
         except (tadoku.TadokuAPIError, discord.HTTPException) as e:
@@ -660,6 +678,32 @@ class LogFeed(commands.Cog):
             await self._post(
                 settings["channel_id"], file=discord.File(io.BytesIO(png), filename="rankup.png")
             )
+
+    async def _output_message(self, log, *, contest, claims, avatar_cache, stats_cache, standing_cache):
+        name = (log.get("user_display_name") or "Someone").strip()
+        claimer = _claimer_id(claims, name)
+        avatar = await self._avatar_bytes_for_id(claimer, avatar_cache) if claimer else None
+        try:
+            if "users" not in stats_cache:
+                stats_cache["users"] = await output_card.totals(
+                    self.bot.session, contest["id"], leaderboard.MAX_LOG_PAGES,
+                )
+            entry = await self._contest_entry(contest, name, standing_cache)
+            if entry and entry.get("user_id") and entry["user_id"] != log.get("user_id"):
+                entry = None
+            subtitle = format_standing(entry, contest) if entry else contest["title"]
+            png = await output_card.render(
+                name=name, avatar=avatar, subtitle=subtitle, summary=_this_log_line(log),
+                title=(log.get("description") or "").strip() or output_card.category(log),
+                values=stats_cache["users"].get(log.get("user_id"), {}),
+            )
+            return {"file": discord.File(io.BytesIO(png), filename="output.png")}
+        except Exception:
+            _log.exception("Output card unavailable for %r", name)
+            embed = _format_log_embed(log)
+            embed.colour = discord.Colour.from_rgb(*output_card.RED)
+            embed.set_footer(text=contest["title"])
+            return {"embed": embed}
 
     async def _message_for(
         self,

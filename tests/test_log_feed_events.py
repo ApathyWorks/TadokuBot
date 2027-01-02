@@ -631,3 +631,37 @@ async def test_discord_failures_keep_event_pending_until_recovered(world, monkey
         assert _stream()["messages"]["l1"] == {"channel_id": CHANNEL, "card": 1001, "links": 1002}
         card_sends = [entry for entry in world.channel.timeline if entry[0] == "send" and entry[2]["embed"]]
         assert len(card_sends) <= 1
+
+
+async def test_second_contest_independent_posts_edits_and_deletes(world):
+    from PIL import Image
+    from lib.output_card import RED
+
+    second = FakeContestFeed(world.server, {"id": "output", "title": "Output 2027"})
+    config_store.set_second_contest(GUILD, "output", "Output 2027")
+    await _started(world)
+    assert config_store.get_second_contest(GUILD)["stream"]["cursor"] == "0"
+    world.feed.submit(_log("same"))
+    log = dict(_log("same", tags=["writing"]), activity="Writing", unit_name="Character")
+    second.submit(log)
+    world.server.set_response("/contests/output/logs", 200, {"logs": [log]})
+    world.server.set_response("/contests/output/leaderboard", 200, {"entries": [], "total_size": 0})
+    await _tick(world)
+    assert world.channel.ops() == [("send", 1001), ("send", 1002)]
+    assert world.channel.live[1001]["embed"]
+    image = Image.open(world.channel.live[1002]["file"].fp)
+    assert image.getpixel((640, 12))[:3] == RED
+    original = _stream()
+    second.update("same", description="Updated")
+    await _tick(world)
+    assert world.channel.ops() == [("edit", 1002)]
+    second.withdraw("same")
+    await _tick(world)
+    assert world.channel.ops() == [("delete", 1002)]
+    assert _stream() == original
+    assert config_store.get_second_contest(GUILD)["stream"]["cursor"] == second.last_event_id
+    await _log_off(world)
+    second.submit(log)
+    await _log_on(world)
+    await _tick(world)
+    assert world.channel.ops() == []

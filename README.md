@@ -36,6 +36,7 @@ reject unauthorized users with an ephemeral message.
 
 | Command | Description |
 | --- | --- |
+| `/set_second_contest contest:<search>` | Follow a separate output, creative and study contest in the live log channel. |
 | `/set_contest contest:<search> [year]` | Picks the current contest, or schedules a future year’s contest without changing the active one. Includes contest-name autocomplete. |
 | `/shame [enabled]` | Turns the shame call-out on `/weeklyleaderboard` and `/monthlyleaderboard` on or off for this server (default **on**). Run without `enabled` to see the current setting. |
 | `/alerts on [channel]` / `/alerts off` / `/alerts status` | One switch for all automatic leaderboard posts. See [Scheduled alerts](#scheduled-alerts). |
@@ -179,6 +180,25 @@ instead posts as a rendered **profile card image** (dark-themed): their Discord 
 just made. Those totals are summed live from tadoku.app's per-user log history (from 2026 onward,
 across every contest), so they reflect the member's real numbers — no local tally is kept. Unlinked
 loggers get the plain embed card.
+
+Admins can use `/set_second_contest` to follow a second board alongside the main
+contest. Pick its name from autocomplete or enter its Tadoku ID. Check both
+boards with `/current_contest`. The second board stays selected until replaced.
+Both feeds use the same `/log on` channel and pause together with `/log off`.
+The first poll starts from the latest event, with no backlog of old posts.
+Only the main board drives rankings, year-end archives, and participation badges.
+
+Second-board cards are red, including for unclaimed loggers. Their session points
+and standings come from Tadoku. Time totals include only this contest’s logs.
+Each session counts once, using the first matching category in this order.
+
+- **Anki / SRS** includes `anki` and `srs`.
+- **Creative** includes `creative`, `drawing`, and `mosha`.
+- **Output** includes `tutoring`, `italki`, `pitch`, `writing`, `trpg`, and Speaking or Writing activities.
+- **Study** covers remaining sessions, including `kanken` and `kuzushiji`.
+
+Additional tags stay visible. Characters, sentences and pages appear separately
+as writing totals without converting them to minutes or applying local weights.
 
 The log card uses a midnight palette and an automatic UTC calendar-year accent,
 a large two-line material title, prominent points earned, a framed full cover, and a

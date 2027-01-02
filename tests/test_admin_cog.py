@@ -184,3 +184,19 @@ async def test_shame_turns_back_on_and_confirms(fake_bot):
     assert config_store.get_guild_shame(999) is True
     args, kwargs = interaction.response.send_message.await_args
     assert "on" in args[0]
+
+
+async def test_second_board_is_independent_and_rejects_duplicates(fake_bot, interaction, patched_tadoku):
+    cog = admin_cog.Admin(fake_bot)
+    config_store.set_guild_contest(999, "c2", "Main")
+    config_store.schedule_guild_contest(999, 2028, "c3", "Future")
+    await cog.set_second_contest.callback(cog, interaction, "c1")
+    second = config_store.get_second_contest(999)
+    assert second["id"] == "c1"
+    assert config_store.get_guild_contest(999)["contest_id"] == "c2"
+    assert config_store.get_scheduled_contests(999)["2028"]["contest_id"] == "c3"
+    assert config_store.get_second_contest(888) is None
+    patched_tadoku.get_contest.return_value = CONTESTS[1]
+    await cog.set_second_contest.callback(cog, interaction, "c2")
+    assert config_store.get_second_contest(999) == second
+    assert cog.set_second_contest.checks
